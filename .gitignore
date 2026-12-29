@@ -1,0 +1,6 @@
+__pycache__/
+.DS_Store
+# personal data: never commit
+favoritas.tsv
+cookies*.txt
+.env

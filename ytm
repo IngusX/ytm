@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+"""ytm: tus «Me gusta» de YouTube Music en la terminal.
+
+  ytm           abre la lista: escribe para buscar, Enter para reproducir
+                Ctrl-A pone una canción a la cola; Ctrl-B busca en YouTube (escribe y Enter)
+                Ctrl-T abre la radio de la canción marcada: sugerencias parecidas a ella
+  ytm --prueba  autocomprobación (no suena ni toca la red)
+
+Lee la sesión de YouTube del navegador (Safari; en Windows, Firefox; otro con YTM_BROWSER).
+Las canciones bajadas se quedan en /Volumes/App/ytm (en Windows, en la carpeta ytm del usuario;
+otra con YTM_DIR): la segunda vez suenan sin red. Si ese disco no está, van a una carpeta temporal.
+En el Mac, con CASTER abierto suena por «GroundControl C1», para tener su propio canal; si no, por la
+salida del Mac. Otra salida: SDL_AUDIO_DEVICE_NAME="CASTER" ytm
+Necesita yt-dlp y ffplay. Si deja de sonar: brew upgrade yt-dlp (Windows: winget upgrade yt-dlp.yt-dlp)
+"""
+import curses
+import locale
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unicodedata
+from pathlib import Path
+
+WINDOWS = os.name == 'nt'
+if WINDOWS:
+    import ctypes
+    import msvcrt
+else:
+    import fcntl
+
+# Chrome and Edge on Windows encrypt their cookies in a way yt-dlp usually cannot read
+BROWSER = os.environ.get('YTM_BROWSER', 'firefox' if WINDOWS else 'safari')  # the browser that holds the YouTube session
+CACHE = Path.home() / '.cache/ytm/favoritas.tsv'
+LIKED = 'https://music.youtube.com/playlist?list=LM'
+LIBRARY = Path(os.environ.get('YTM_DIR', Path.home() / 'ytm' if WINDOWS else '/Volumes/App/ytm'))  # downloaded songs stay here, off the main disk
+# Each song is downloaded whole before it plays, and the next one while the current one plays. Playing straight from
+# YouTube stalled for a minute or more every time the connection dropped for a few seconds; a file already on disk
+# cannot stall. yt-dlp exits once the file is there, so only ffplay (about 40 MB) stays in memory while a song plays.
+# yt-dlp writes <id>.part and renames it at the end, so a file named just <id> is always a whole song.
+# --force-ipv4: when IPv6 is unreachable, yt-dlp waits out a timeout on every request before it falls back to IPv4.
+# --socket-timeout: a connection that hangs is dropped after 8 s and retried, instead of sitting through a network cut.
+# shortcut: downloads without the session cookies, so a private upload fails; pass --cookies-from-browser if that matters.
+DOWNLOAD = ('yt-dlp', '-q', '--no-warnings', '--force-ipv4', '--socket-timeout', '8', '--retries', '20', '-f', 'bestaudio', '-o')
+PLAYER = ('ffplay', '-nodisp', '-autoexit', '-loglevel', 'quiet')
+CASTER_INPUT = 'GroundControl C1'  # virtual device that CASTER reads as an input track: it cannot pick ffplay as an application
+WATCH = 'https://music.youtube.com/watch?v='
+TRIES = 3  # YouTube refuses a download now and then (HTTP 403); asking again usually works
+LIST = ('yt-dlp', '--encoding', 'utf-8', '-q', '--no-warnings', '--force-ipv4', '--socket-timeout', '8', '--flat-playlist', '--print',
+        '%(id)s\t%(title)s\t%(uploader,channel)s\t%(duration_string)s')
+HELP = ('Enter reproducir · Ctrl-T radio · Ctrl-A a la cola · Tab pausa · Ctrl-N siguiente · Ctrl-B buscar en YouTube · '
+        'Ctrl-R actualizar · Esc limpiar/volver · Ctrl-C salir')
+HEADERS = ('  Título', 'Artista', 'Duración')  # indented like the titles, which leave room for the ▶ mark
+DURATION_WIDTH = 8
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if WINDOWS else 0  # helpers get no console, so Ctrl-C does not reach them either
+
+
+def fold(s):
+    """Lowercase without accents, so «cancion» finds «Canción»."""
+    return ''.join(c for c in unicodedata.normalize('NFD', s.lower()) if unicodedata.category(c) != 'Mn')
+
+
+def parse(text):
+    """One song per line: id, title, artist, duration; plus the folded text the search looks at."""
+    songs = []
+    for line in text.splitlines():
+        f = line.split('\t')
+        if len(f) != 4 or not f[0] or f[1] == 'NA':  # no title: deleted or private, it cannot be played
+            continue
+        f[2] = f[2][:-len(' - Topic')] if f[2].endswith(' - Topic') else f[2]  # YouTube's auto-generated artist channels
+        f[3] = '' if f[3] == 'NA' else f[3] if ':' in f[3] else '0:' + f[3].zfill(2)  # under a minute it comes as «27»
+        songs.append((*f, fold(f[1] + ' ' + f[2])))
+    return songs
+
+
+def no_shorts(songs):
+    """Favourites without the liked Shorts: YouTube puts every like in the same list, songs or not."""
+    def secs(s):
+        return sum(int(x) * 60 ** i for i, x in enumerate(reversed(s[3].split(':')))) if s[3] else 600
+    # under a minute, or a hashtag title up to three minutes (the longest a Short can be); searches are not filtered
+    return [s for s in songs if secs(s) >= 60 and not ('#' in s[1] and secs(s) <= 180)]
+
+
+def matches(query, songs):
+    words = fold(query).split()
+    return [s for s in songs if all(w in s[4] for w in words)]
+
+
+def char_width(c):
+    """Terminal columns a character takes: CJK and emoji take two, combining marks none."""
+    if unicodedata.category(c) in ('Mn', 'Me', 'Cf'):
+        return 0
+    return 2 if unicodedata.east_asian_width(c) in 'WF' else 1
+
+
+def fit(s, width):
+    """Cut s to at most `width` terminal columns."""
+    out, w = [], 0
+    for c in s:
+        w += char_width(c)
+        if w > width:
+            break
+        out.append(c)
+    return ''.join(out)
+
+
+def cell(s, width, right=False):
+    """s cut and padded to exactly `width` columns, so the table's bars line up."""
+    s = fit(s, width)
+    pad = ' ' * (width - sum(map(char_width, s)))
+    return pad + s if right else s + pad
+
+
+def rule(left, mid, right, widths):
+    return left + mid.join('─' * (n + 2) for n in widths) + right
+
+
+def row(cells, widths):
+    return '│ ' + ' │ '.join(cell(c, n, right=i == 2) for i, (c, n) in enumerate(zip(cells, widths))) + ' │'
+
+
+def listing(*args, limit=90):
+    """Songs of a playlist or of a search, as yt-dlp lists them."""
+    try:
+        r = subprocess.run([*LIST, *args], capture_output=True, encoding='utf-8', errors='replace', stdin=subprocess.DEVNULL,
+                           timeout=limit, creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('YouTube no responde') from None
+    songs = parse(r.stdout)
+    if not songs:
+        raise RuntimeError((r.stderr.strip().splitlines() or ['no llegó ninguna canción'])[-1])
+    return songs, r.stdout
+
+
+def fetch():
+    songs, text = listing('--cookies-from-browser', BROWSER, LIKED)
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    CACHE.write_text(text, encoding='utf-8')  # only after a good answer: a failed refresh must not empty the list
+    return no_shorts(songs)
+
+
+def search(text):
+    # shortcut: plain YouTube search, because YouTube Music's gives titles with no artist or duration; so covers and
+    # live versions come mixed in. Switch to music.youtube.com/search if yt-dlp starts returning those fields.
+    return listing('ytsearch20:' + text, limit=40)[0]
+
+
+def radio(song):
+    """The mix YouTube Music makes from a song. Without the session, so it follows the song, not the user's history."""
+    return no_shorts(listing('--playlist-end', '50', f'{WATCH}{song[0]}&list=RDAMVM{song[0]}', limit=40)[0])
+
+
+def spawn(*command):
+    # Own session: Ctrl-C in the terminal must reach ytm only, which then stops its helpers itself.
+    return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=not WINDOWS, creationflags=NO_WINDOW)
+
+
+def download(song, folder):
+    """Fetch a song's audio into folder/<id>; the exit code says whether it is there."""
+    return spawn(*DOWNLOAD, f'{folder}/%(id)s', WATCH + song[0])
+
+
+def caster_ready():
+    """Whether something is listening on CASTER_INPUT: otherwise songs would play in silence, or ffplay would quit at once."""
+    if subprocess.run(['/usr/bin/pgrep', '-x', 'CASTER'], stdout=subprocess.DEVNULL).returncode:
+        return False
+    devices = subprocess.run(['/usr/sbin/system_profiler', 'SPAudioDataType'], capture_output=True, text=True).stdout
+    return f'{CASTER_INPUT}:' in devices
+
+
+def watch_over():
+    """A tiny shell that waits on a pipe only ytm holds: however ytm dies, even kill -9, the pipe closes and it stops the orphan player."""
+    if WINDOWS:  # a job that ends every process in it once ytm, the only one holding its handle, is gone; children join it by themselves
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.CreateJobObjectW.restype = ctypes.c_void_p
+        limits = ctypes.create_string_buffer(144)  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on 64 bits; LimitFlags is at byte 16
+        limits[16:20] = (0x2000).to_bytes(4, 'little')  # KILL_ON_JOB_CLOSE
+        job = ctypes.c_void_p(kernel.CreateJobObjectW(None, None))
+        if not (kernel.SetInformationJobObject(job, 9, limits, len(limits))
+                and kernel.AssignProcessToJobObject(job, ctypes.c_void_p(-1))):  # -1: this process
+            raise ctypes.WinError(ctypes.get_last_error())
+        return job
+    # -P 1: only players whose ytm is gone, never those of a ytm opened since. CONT: a paused one ignores TERM until it continues.
+    script = 'read _; sleep 1; pkill -TERM -P 1 -f "$1"; pkill -CONT -P 1 -f "$1"'
+    return subprocess.Popen(['/bin/sh', '-c', script, 'ytm-vigilante', ' '.join(PLAYER)], stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def play(path):
+    return spawn(*PLAYER, str(path))
+
+
+def signal_player(proc, *signals):
+    try:
+        for s in signals:
+            os.killpg(proc.pid, s)
+    except ProcessLookupError:
+        pass  # it ended on its own in the meantime
+
+
+def pause(proc, paused):
+    if WINDOWS:  # no SIGSTOP there: these two calls are what suspends and resumes a whole process
+        ntdll = ctypes.WinDLL('ntdll')
+        (ntdll.NtSuspendProcess if paused else ntdll.NtResumeProcess)(ctypes.c_void_p(int(proc._handle)))
+    else:
+        signal_player(proc, signal.SIGSTOP if paused else signal.SIGCONT)
+
+
+def stop(proc):
+    if proc and proc.poll() is None:
+        if WINDOWS:  # /T: yt-dlp.exe does its work in a child process, which terminate() would leave running
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=NO_WINDOW)
+        else:
+            signal_player(proc, signal.SIGCONT, signal.SIGTERM)  # a paused player ignores TERM until it continues
+        proc.wait()
+
+
+def ui(stdscr, songs):
+    curses.use_default_colors()
+    stdscr.timeout(300)  # wake up a few times a second to notice that a song started or ended
+    query, sel, top, note = '', 0, 0, ''
+    found, found_for = None, ''  # the results of a YouTube search or a radio, and their name, shown instead of the favourites until Esc
+    asking = False  # after Ctrl-B: what is typed is the YouTube search, sent with Enter, and no longer filters the list
+    since = 0  # when the current song was asked for, to show how long it has been loading
+    queue, pos, paused = [], 0, False
+    queued = 0  # songs added with Ctrl-A, waiting right after the current one
+    proc = None  # the player, once the current song is on disk
+    getting, tries = None, 0  # the download of the current song, and which attempt it is
+    fails = 0  # songs in a row that could not be downloaded
+    ahead = None  # [song id, download, attempt]: the next song, fetched while this one plays
+    kept = LIBRARY.parent.is_dir() and os.access(LIBRARY.parent, os.W_OK)  # an external disk: it may be unplugged
+    folder = LIBRARY if kept else Path(tempfile.mkdtemp(prefix='ytm-'))
+    folder.mkdir(exist_ok=True)
+    if not kept:
+        note = f'No encuentro {LIBRARY.parent}: las canciones van a una carpeta temporal y se borran al salir'
+
+    def start(q, i, keep_note=False):
+        nonlocal proc, getting, tries, fails, ahead, queue, pos, paused, note, since
+        stop(proc)
+        stop(getting)
+        queue, pos, paused, since, proc = q, i, False, time.time(), None
+        note = note if keep_note else ''
+        song = q[i]
+        if (folder / song[0]).is_file():  # kept from another day, or fetched ahead: it plays with no network at all
+            proc, getting, tries, fails = play(folder / song[0]), None, 1, 0
+        elif ahead and ahead[0] == song[0] and ahead[1].poll() is None:  # on its way
+            getting, tries, ahead = ahead[1], ahead[2], None
+        else:
+            getting, tries = download(song, folder), 1
+        for f in [] if kept else folder.iterdir():  # in the temporary folder, drop the songs already played
+            if not f.name.startswith(song[0]) and not (ahead and f.name.startswith(ahead[0])):
+                f.unlink()
+
+    try:
+        while True:
+            if proc and proc.poll() is not None:  # the song ended; checked first, so a next song already on disk starts in this same pass
+                proc = None
+                if pos + 1 < len(queue):
+                    queued = max(0, queued - 1)
+                    start(queue, pos + 1)
+            if getting and getting.poll() is not None:  # the download of the current song ended
+                ok, getting = getting.returncode == 0, None
+                if ok:
+                    proc, fails = play(folder / queue[pos][0]), 0
+                elif tries < TRIES:
+                    getting, tries = download(queue[pos], folder), tries + 1
+                else:  # a song YouTube no longer has: say so and go on, unless several fail in a row (no connection)
+                    fails, lost = fails + 1, queue[pos][1]
+                    if fails < 3 and pos + 1 < len(queue):
+                        queued = max(0, queued - 1)
+                        start(queue, pos + 1, keep_note=True)
+                    note = 'No se pudo reproducir: ' + lost
+
+            active = proc or getting
+            upcoming = queue[pos + 1] if active and pos + 1 < len(queue) else None
+            if ahead and (not upcoming or ahead[0] != upcoming[0]):  # the queue changed
+                stop(ahead[1])
+                ahead = None
+            # only once this one plays (the song being waited for goes first), and only if it is not on disk already
+            if upcoming and not ahead and proc and not (folder / upcoming[0]).is_file():
+                ahead = [upcoming[0], download(upcoming, folder), 1]
+            if ahead and ahead[1].poll() not in (None, 0) and ahead[2] < TRIES:
+                ahead[1:] = [download(upcoming, folder), ahead[2] + 1]
+
+            source = songs if found is None else found
+            shown = matches('' if asking else query, source)
+            sel = max(0, min(sel, len(shown) - 1))
+            h, w = stdscr.getmaxyx()
+            rows = max(1, h - 7)  # search, status, three table lines above the songs, one below, help
+            top = max(sel - rows + 1, min(top, sel))
+            artist_width = max(10, (w - 11 - DURATION_WIDTH) * 35 // 100)
+            widths = (max(5, w - 11 - DURATION_WIDTH - artist_width), artist_width, DURATION_WIDTH)
+            playing = queue[pos] if active else None
+            status = ''
+            if playing:
+                again = f', intento {tries}' if tries > 1 else ''
+                state = f'⏳ Cargando ({time.time() - since:.0f} s{again}): ' if getting else '⏸ En pausa: ' if paused else '▶ Suena: '
+                status = state + playing[1] + ' — ' + playing[2] + ('   ·   Después: ' + upcoming[1] if upcoming else '')
+            status = note + ('   ·   ' if note and status else '') + status
+            waiting = {s[0] for s in queue[pos + 1:pos + 1 + queued]} if active else set()
+
+            lines = [(1, status, curses.A_BOLD), (2, rule('┌', '┬', '┐', widths), 0), (3, row(HEADERS, widths), curses.A_BOLD),
+                     (4, rule('├', '┼', '┤', widths), 0), (h - 1, HELP, curses.A_DIM)]
+            for y, s in enumerate(shown[top:top + rows]):
+                current = playing and s[0] == playing[0]
+                attr = curses.A_REVERSE if top + y == sel else curses.A_BOLD if current else 0
+                mark = '▶ ' if current else '+ ' if s[0] in waiting else '  '
+                lines.append((5 + y, row((mark + s[1], s[2], s[3]), widths), attr))
+            lines.append((5 + len(shown[top:top + rows]), rule('└', '┴', '┘', widths), 0))
+            stdscr.erase()
+            for y, text, attr in lines:
+                if 0 < y < h:
+                    try:
+                        stdscr.addstr(y, 0, fit(text, w - 1), attr)
+                    except curses.error:
+                        pass  # a window too small to hold the line
+            where = 'favoritas' if found is None else found_for
+            prompt = 'Buscar en YouTube (Enter busca, Esc cancela)' if asking else f'Buscar en {where} ({len(shown)}/{len(source)})'
+            stdscr.addstr(0, 0, fit(f'{prompt}: {query}', w - 1))  # last: the cursor rests here
+            stdscr.refresh()
+
+            try:
+                k = stdscr.get_wch()
+            except curses.error:
+                continue  # nothing typed within the timeout
+            if k == '\x03':  # Ctrl-C, where the console hands it over as a key
+                return
+            if k == curses.KEY_RESIZE and WINDOWS:
+                curses.resize_term(0, 0)  # there curses only takes the new window size when asked to
+            if asking and k in ('\n', '\r', curses.KEY_ENTER):
+                k = '\x02'  # Enter sends the search
+            if k in ('\n', '\r', curses.KEY_ENTER):
+                if shown:
+                    queued = 0
+                    start(shown, sel)
+            elif k == '\x01':  # Ctrl-A: after the current song (and after the ones already added), then the list goes on
+                if shown and active:
+                    queue.insert(pos + 1 + queued, shown[sel])
+                    queued += 1
+                elif shown:
+                    queued = 0
+                    start([shown[sel]], 0)
+            elif k == '\t':
+                if proc:
+                    paused = not paused
+                    pause(proc, paused)
+            elif k == '\x0e':  # Ctrl-N
+                if active and pos + 1 < len(queue):
+                    queued = max(0, queued - 1)
+                    start(queue, pos + 1)
+            elif k in ('\x12', '\x02', '\x14'):  # Ctrl-R refreshes the favourites; Ctrl-T opens the radio of the marked song; Ctrl-B searches YouTube, asking what for if nothing is typed
+                if k == '\x02' and not query.strip():
+                    asking, query, note = True, '', ''
+                    continue
+                if k == '\x14' and not shown:
+                    continue
+                doing = {'\x12': 'Actualizando tus favoritas…', '\x02': f'Buscando «{query}» en YouTube…',
+                         '\x14': f'Buscando canciones parecidas a «{shown[sel][1] if shown else ""}»…'}[k]
+                stdscr.addstr(1, 0, fit(doing, w - 1), curses.A_BOLD)
+                stdscr.clrtoeol()
+                stdscr.refresh()
+                try:  # the music goes on meanwhile, but the next song waits for this to finish
+                    if k == '\x12':
+                        songs, note = fetch(), ''
+                    else:  # the name is cut short, to leave room for what is typed after it
+                        found, found_for = ((search(query), f'YouTube «{query.strip()}»') if k == '\x02' else
+                                            (radio(shown[sel]), f'la radio de «{fit(shown[sel][1], 20).strip()}»'))
+                        query, sel, note, asking = '', 0, '', False
+                except RuntimeError as e:
+                    note = f'No se pudo {"actualizar" if k == chr(18) else "abrir la radio" if k == chr(20) else "buscar"}: {e}'
+            elif k == '\x1b':  # first the text typed, then back from the search results to the favourites
+                if not query and not asking:
+                    found = None
+                query, sel, asking = '', 0, False
+            elif k in ('\x7f', '\b', curses.KEY_BACKSPACE):
+                query, sel = query[:-1], 0
+            elif k == curses.KEY_UP:
+                sel -= 1
+            elif k == curses.KEY_DOWN:
+                sel += 1
+            elif k == curses.KEY_PPAGE:
+                sel -= rows
+            elif k == curses.KEY_NPAGE:
+                sel += rows
+            elif isinstance(k, str) and k.isprintable():
+                query, sel = query + k, 0
+    finally:
+        stop(proc)
+        stop(getting)
+        if ahead:
+            stop(ahead[1])
+        if not kept:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def selftest():
+    songs = parse('abc12345678\tCanción Única\tGrupo Ñu - Topic\t3:50\nxyz\tOther\tBand\tNA\n'
+                  'gone\tNA\tNA\tNA\nbroken line\n')
+    assert [s[:4] for s in songs] == [('abc12345678', 'Canción Única', 'Grupo Ñu', '3:50'), ('xyz', 'Other', 'Band', '')], songs
+    assert [s[0] for s in matches('cancion nu', songs)] == ['abc12345678']
+    assert matches('', songs) == songs and matches('zzz', songs) == []
+    mixed = parse('a\tSong\tX\t3:10\nb\tClip\tX\t27\nc\tTune #tag\tX\t1:01\nd\tIntro\tX\t1:00\ne\tLive\tX\tNA\nf\t#1 Crush\tX\t4:45\n')
+    assert [s[0] for s in no_shorts(mixed)] == ['a', 'd', 'e', 'f'], no_shorts(mixed)
+    assert fit('日本語abc', 5) == '日本' and fit('abc', 10) == 'abc'
+    assert cell('日本語', 5) == '日本 ' and cell('3:50', 6, right=True) == '  3:50' and cell('abcdef', 3) == 'abc'
+    widths = (6, 4, 5)
+    table = [rule('┌', '┬', '┐', widths), row(('日本語のうた', 'Añb', '3:50'), widths), rule('└', '┴', '┘', widths)]
+    assert table[1] == '│ 日本語 │ Añb  │  3:50 │', table[1]
+    assert len({sum(map(char_width, line)) for line in table}) == 1, 'the bars of the table do not line up'
+    child = spawn(sys.executable, '-c', 'import time; time.sleep(60)')
+    pause(child, True)
+    assert child.poll() is None
+    pause(child, False)
+    assert child.poll() is None
+    pause(child, True)
+    stop(child)  # a paused player must stop too
+    assert child.poll() is not None
+    watcher = watch_over()  # on Windows this is the part most likely to fail
+    assert watcher
+    print('ytm: autocomprobación correcta')
+
+
+if __name__ == '__main__':
+    if '-h' in sys.argv or '--help' in sys.argv:
+        sys.exit(__doc__)
+    if '--prueba' in sys.argv:
+        selftest()
+        sys.exit()
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(CACHE.parent / 'abierto', 'w')  # held until ytm ends, however it ends
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1) if WINDOWS else fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit('ytm ya está abierto en otra ventana: usa esa, o ciérrala antes (así no suenan dos canciones a la vez).')
+    if not WINDOWS:
+        os.environ['PATH'] += ':/opt/homebrew/bin'  # also works when launched from outside a login shell
+    missing = [c for c in ('yt-dlp', 'ffplay') if not shutil.which(c)]
+    if missing:
+        sys.exit(f'Falta instalar {" y ".join(missing)}: mira el README.')
+    if not WINDOWS and 'SDL_AUDIO_DEVICE_NAME' not in os.environ and caster_ready():  # ffplay inherits it
+        os.environ['SDL_AUDIO_DEVICE_NAME'] = CASTER_INPUT
+    os.environ.setdefault('ESCDELAY', '25')  # otherwise Esc takes a full second
+    locale.setlocale(locale.LC_ALL, '')
+    try:
+        songs = no_shorts(parse(CACHE.read_text(encoding='utf-8'))) if CACHE.exists() else []
+        if not songs:
+            print('Cargando tus favoritas de YouTube Music…')
+            songs = fetch()
+    except RuntimeError as e:
+        sys.exit(f'No se pudieron leer tus favoritas: {e}\n'
+                 f'Comprueba que tienes la sesión de YouTube Music abierta en {BROWSER}.')
+    watcher = watch_over()  # kept in a variable: dropping it would close the pipe
+    for s in (signal.SIGTERM,) if WINDOWS else (signal.SIGHUP, signal.SIGTERM):  # closing the window: leave through ui's cleanup, or the player goes on alone
+        signal.signal(s, lambda *_: sys.exit())
+    try:
+        curses.wrapper(ui, songs)
+    except KeyboardInterrupt:
+        pass
