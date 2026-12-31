@@ -126,6 +126,7 @@ No necesitan sesión y solo existen en ese equipo: no se añaden a tu cuenta de 
 |---|---|
 | Escribir | Filtra la lista |
 | Enter | Reproduce la canción marcada y sigue con la lista |
+| Ctrl-L | Reproduce en orden aleatorio la lista que ves: tus favoritas, lo que hayas filtrado, una búsqueda o la radio. Otra vez Ctrl-L la vuelve a mezclar; Enter vuelve al orden normal |
 | Tab | Pausa y continúa |
 | Ctrl-N | Siguiente |
 | Ctrl-A | Pone la canción a la cola |

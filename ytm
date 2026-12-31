@@ -3,6 +3,7 @@
 
   ytm           abre la lista: escribe para buscar, Enter para reproducir
                 Ctrl-A pone una canción a la cola; Ctrl-B busca en YouTube (escribe y Enter)
+                Ctrl-L reproduce en orden aleatorio la lista que se ve
                 Ctrl-F guarda la canción marcada en tus favoritas de ytm (♥), o la quita; YouTube no se entera
                 Ctrl-T abre la radio de la canción marcada: sugerencias parecidas a ella
   ytm --prueba  autocomprobación (no suena ni toca la red)
@@ -18,6 +19,7 @@ Necesita yt-dlp y ffplay. Si deja de sonar: brew upgrade yt-dlp (Windows: winget
 import curses
 import locale
 import os
+import random
 import shutil
 import signal
 import subprocess
@@ -53,7 +55,7 @@ WATCH = 'https://music.youtube.com/watch?v='
 TRIES = 3  # YouTube refuses a download now and then (HTTP 403); asking again usually works
 LIST = ('yt-dlp', '--encoding', 'utf-8', '-q', '--no-warnings', '--force-ipv4', '--socket-timeout', '8', '--flat-playlist', '--print',
         '%(id)s\t%(title)s\t%(uploader,channel)s\t%(duration_string)s')
-HELP = ('Enter reproducir · Ctrl-F guardar ♥ · Ctrl-T radio · Ctrl-A a la cola · Tab pausa · Ctrl-N siguiente · Ctrl-B buscar en YouTube · '
+HELP = ('Enter reproducir · Ctrl-L aleatorio · Ctrl-F guardar ♥ · Ctrl-T radio · Ctrl-A a la cola · Tab pausa · Ctrl-N siguiente · Ctrl-B buscar en YouTube · '
         'Ctrl-R actualizar · Esc limpiar/volver · Ctrl-C salir')
 HEADERS = ('    Título', 'Artista', 'Duración')  # indented like the titles, which leave room for the ▶ and ♥ marks
 DURATION_WIDTH = 8
@@ -442,6 +444,11 @@ def ui(stdscr, songs, own, note=''):
                 if shown:
                     queued = 0
                     start(shown, sel)
+            elif k == '\x0c':  # Ctrl-L: the list on screen in random order, each song once; the mark goes to the one that starts
+                if shown:
+                    queued = 0
+                    start(random.sample(shown, len(shown)), 0)
+                    sel = shown.index(queue[0])
             elif k == '\x01':  # Ctrl-A: after the current song (and after the ones already added), then the list goes on
                 if shown and active:
                     queue.insert(pos + 1 + queued, shown[sel])
