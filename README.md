@@ -11,6 +11,23 @@ Tus «Me gusta» de YouTube Music en la terminal: los lista, filtra al escribir 
 
 `ytm` no contiene ni pide contraseñas. Lee la sesión de YouTube que ya tengas abierta en tu navegador, así que cada persona ve sus propias favoritas. Sin sesión, o sin ningún «Me gusta», se abre igual y puedes buscar canciones en YouTube. La sesión solo se usa para leer esa lista; las canciones se bajan sin ella.
 
+## Por qué existe
+
+`ytm` nació de una necesidad concreta: escuchar música gastando muy poca memoria RAM. En un equipo de 8 GB, tener un navegador abierto solo para la música se nota.
+
+| Reproduciendo una canción | Memoria | Frente a `ytm` |
+|---|---:|---:|
+| **`ytm`** | **24 MB** | — |
+| Google Chrome, solo con YouTube Music | 460 MB | 19 veces más |
+| Opera GX, solo con YouTube Music | 915 MB | 38 veces más |
+| App web de YouTube Music (Safari), abierta **sin reproducir** | 387 MB | 16 veces más |
+
+Si el navegador ya está abierto para otras cosas, lo que cuenta es la pestaña: YouTube Music añadió unos 200 MB en Chrome y unos 240 MB en Opera GX.
+
+**Al descargar, `ytm` gasta más.** La primera vez que suena una canción hay que bajarla: durante unos 10 segundos usa unos 115 MB adicionales, con un pico de entre 385 y 460 MB que dura menos de un segundo. Después vuelve a 24 MB. Las canciones ya guardadas no pasan por eso.
+
+*Medido el 31-12-2026 en un Mac M2 de 8 GB con macOS 27.3.1, sumando con `footprint` todos los procesos de cada programa. Chrome y Opera GX, con un perfil nuevo, sin extensiones añadidas ni sesión iniciada. No incluye la ventana de la terminal. Son cifras orientativas: cambian según el equipo, la versión y las extensiones, y en Windows no se han medido.*
+
 ## Instalar en Windows
 
 1. Descarga este proyecto: botón verde **Code → Download ZIP**. Extrae el ZIP en una carpeta, por ejemplo `Documentos\ytm`.
