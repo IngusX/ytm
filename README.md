@@ -2,6 +2,10 @@
 
 Tus «Me gusta» de YouTube Music en la terminal: los lista, filtra al escribir y los reproduce sin abrir la app web.
 
+### [⬇ Descargar ytm para Windows](https://github.com/IngusX/ytm/archive/refs/heads/main.zip)
+
+Siempre baja la última versión. Después, sigue los pasos de [Instalar en Windows](#instalar-en-windows).
+
 ![ytm en la terminal de macOS, con una canción sonando y guardada como favorita](img/ytm-mac.png)
 
 *Captura de `ytm` funcionando en macOS: ▶ marca la canción que suena y ♥, las que guardas con Ctrl-F.*
@@ -34,7 +38,7 @@ Si el navegador ya está abierto para otras cosas, lo que cuenta es la pestaña:
 
 ## Instalar en Windows
 
-1. Descarga este proyecto: botón verde **Code → Download ZIP**. Extrae el ZIP en una carpeta, por ejemplo `Documentos\ytm`.
+1. **[Descarga ytm](https://github.com/IngusX/ytm/archive/refs/heads/main.zip)**. Extrae el ZIP en una carpeta, por ejemplo `Documentos\ytm`.
 
 2. Haz doble clic en **`instalar.cmd`**. Muestra qué programas necesita `ytm`, cuáles faltan y, si aceptas, los instala, comprueba que todo funciona y ofrece crear un acceso directo en el escritorio. Si Windows muestra un aviso por ser un archivo descargado, elige **Más información → Ejecutar de todas formas**.
 
@@ -99,7 +103,7 @@ Tus canciones, tus favoritas ♥ y el acceso directo se conservan.
 **¿No tienes `actualizar.cmd`?** Tu versión es anterior. Solo por esta vez:
 
 1. Cierra `ytm`.
-2. Descarga el ZIP: botón verde **Code → Download ZIP**.
+2. **[Descarga el ZIP](https://github.com/IngusX/ytm/archive/refs/heads/main.zip)**.
 3. Extráelo en la misma carpeta de antes y acepta reemplazar los archivos. `ytm.cmd` tiene que quedar donde estaba, no dentro de otra carpeta `ytm-main`.
 4. Haz doble clic en `actualizar.cmd`.
 
