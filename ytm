@@ -556,7 +556,7 @@ def test_ui():
     """The real ui with a made-up screen, clock and player: the keys, the queue and what happens when a song ends or fails."""
     from unittest import mock
     songs = parse(''.join(f'id{i}\tTema {i}\tGrupo\t3:00\n' for i in range(6)))
-    now, lines, played, asked, saved = [1000.0], {}, [], [], []
+    now, lines, played, asked, saved, finished = [1000.0], {}, [], [], [], []
 
     class Proc:  # a player or a download: runs until told how it ended
         returncode = None
@@ -640,9 +640,18 @@ def test_ui():
             end(1)
             yield None
         assert asked == ['id0'] * TRIES and played == ['id1'], (asked, played)
+        played.clear()
+        yield '\r'
+        end(after=30)  # this time it arrives, slowly
+        yield None
+        end(after=0)  # and makes no sound: the wait for the download must not count as playing
+        yield None
+        assert played == ['id0', 'id1'] and 'Revisa la salida de audio' in lines[1][0], (played, lines[1])
+        played.clear()
         yield from 'zzz'
         yield from ('\r', '\x0c', '\x01', '\x06', '\x14')  # nothing on the list: nothing to do
-        assert played == ['id1'] and len(saved) == 2
+        assert not played and len(saved) == 2
+        finished.append(True)
         yield '\x03'
 
     with tempfile.TemporaryDirectory() as folder:
@@ -653,6 +662,7 @@ def test_ui():
                               save_own=saved.append, time=mock.Mock(time=lambda: now[0])),
               mock.patch.multiple(curses, use_default_colors=mock.Mock(), init_pair=mock.Mock(), color_pair=lambda n: 0)):
             ui(Screen(steps()), songs, [])
+    assert finished, 'ui() ended before the last step'
 
 
 def selftest():

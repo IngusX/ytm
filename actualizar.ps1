@@ -56,7 +56,7 @@ if ($code -notin 0, -1978335189) {  # the second one: there is nothing newer
 }
 Write-Host '[OK] yt-dlp al día' -ForegroundColor Green
 if (-not $updated) {
-    Write-Host "`nyt-dlp está al día, pero ytm no se actualizó: sigues con la versión que tenías." -ForegroundColor Yellow
+    Write-Host "`nyt-dlp está al día, pero ytm no terminó de actualizarse: el motivo está más arriba. Vuelve a abrir actualizar.cmd." -ForegroundColor Yellow
     exit 1
 }
 Write-Host "`nTodo listo. Abre ytm como siempre." -ForegroundColor Green
