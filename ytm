@@ -6,6 +6,7 @@
                 Ctrl-L reproduce en orden aleatorio la lista que se ve
                 Ctrl-F guarda la canción marcada en tus favoritas de ytm (♥), o la quita; YouTube no se entera
                 Ctrl-T abre la radio de la canción marcada: sugerencias parecidas a ella
+  ytm --discord si   muestra en tu perfil de Discord lo que suena; con «no» se apaga (viene apagado)
   ytm --prueba  autocomprobación (no suena ni toca la red)
 
 Lee la sesión de YouTube del navegador (Safari; en Windows, el predeterminado y, si no se puede, Firefox; otro con
@@ -17,14 +18,18 @@ salida del Mac. Otra salida: SDL_AUDIO_DEVICE_NAME="CASTER" ytm
 Necesita yt-dlp y ffplay. Si deja de sonar: brew upgrade yt-dlp (Windows: winget upgrade yt-dlp.yt-dlp)
 """
 import curses
+import json
 import locale
 import os
+import queue as queues
 import random
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -39,6 +44,8 @@ else:
 
 CACHE = Path.home() / '.cache/ytm/favoritas.tsv'
 OWN = Path.home() / '.config/ytm/propias.tsv'  # the favourites kept with Ctrl-F; not in the cache, because they exist nowhere else
+DISCORD = Path.home() / '.config/ytm/discord'  # there only while the user wants Discord to show what plays
+DISCORD_APP = '1588333009864499222'  # public: it only gives the activity its name
 LIKED = 'https://music.youtube.com/playlist?list=LM'
 LIBRARY = Path(os.environ.get('YTM_DIR', Path.home() / ('ytm' if WINDOWS else 'Music/ytm')))  # downloaded songs stay here
 # Each song is downloaded whole before it plays, and the next one while the current one plays. Playing straight from
@@ -326,7 +333,77 @@ def stop(proc):
         proc.wait()
 
 
-def ui(stdscr, songs, own, note=''):
+def discord_pipe():
+    """The local channel of an open Discord, which numbers them from 0 to 9."""
+    for n in range(10):
+        try:
+            if WINDOWS:
+                return open(rf'\\.\pipe\discord-ipc-{n}', 'r+b', buffering=0)
+            import socket
+            s = socket.socket(socket.AF_UNIX)
+            s.connect(f'{os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()}/discord-ipc-{n}')
+            return s.makefile('rwb', buffering=0)
+        except OSError:
+            continue
+    raise OSError('Discord no está abierto')
+
+
+def discord_send(pipe, kind, data):
+    """Send one message and return the answer. Each goes after its kind and its length: 0 greets, 1 is a command, 2 closes, 3 and 4 are ping and pong."""
+    def read(n):
+        got = b''
+        while len(got) < n:
+            more = pipe.read(n - len(got))
+            if not more:
+                raise OSError('Discord se cerró')
+            got += more
+        return got
+
+    body = json.dumps(data).encode()
+    pipe.write(struct.pack('<II', kind, len(body)) + body)
+    while True:
+        kind, size = struct.unpack('<II', read(8))
+        body = read(size)
+        if kind == 3:
+            pipe.write(struct.pack('<II', 4, size) + body)
+        elif kind == 2:
+            raise OSError(body.decode(errors='replace'))
+        else:
+            return json.loads(body)
+
+
+def discord_activity(song):
+    if not song:
+        return None  # takes it off the profile
+    title, artist = (s[:128] if len(s) > 1 else f'«{s}»' for s in song[1:3])  # Discord refuses texts shorter than 2 or longer than 128
+    return {'type': 2, 'details': title, 'state': artist}  # 2: «Listening to»
+
+
+def discord_loop(playing):
+    """Runs in its own thread, so that a slow or closed Discord never holds up the music. When ytm ends, Discord takes the song off by itself."""
+    pipe = song = shown = None
+    while True:
+        try:
+            song = playing.get(timeout=None if song == shown else 15)  # while Discord is closed, try again now and then
+            while True:
+                song = playing.get_nowait()  # only the latest one matters
+        except queues.Empty:
+            pass
+        if song == shown:
+            continue
+        try:
+            if not pipe:
+                pipe = discord_pipe()
+                discord_send(pipe, 0, {'v': 1, 'client_id': DISCORD_APP})
+            discord_send(pipe, 1, {'cmd': 'SET_ACTIVITY', 'nonce': str(time.time()),
+                                   'args': {'pid': os.getpid(), 'activity': discord_activity(song)}})
+            shown = song
+        except (OSError, ValueError):
+            pipe = shown = None
+        time.sleep(4)  # Discord takes five changes every 20 seconds
+
+
+def ui(stdscr, songs, own, note='', tell=lambda song: None):
     curses.use_default_colors()
     drawn = {}  # Windows: what each line shows, and which pair of colours it was drawn with
     if WINDOWS:
@@ -342,6 +419,7 @@ def ui(stdscr, songs, own, note=''):
     proc = None  # the player, once the current song is on disk
     getting, tries = None, 0  # the download of the current song, and which attempt it is
     fails = 0  # songs in a row that could not be downloaded or played
+    told = None  # the last song given to `tell`, which shows it on Discord
     pressed = 0  # when Ctrl-F was last pressed, if no other key came after it
     ahead = None  # [song id, download, attempt]: the next song, fetched while this one plays
     kept = LIBRARY.parent.is_dir() and os.access(LIBRARY.parent, os.W_OK)  # an external disk: it may be unplugged
@@ -425,6 +503,9 @@ def ui(stdscr, songs, own, note=''):
             artist_width = max(10, (w - 11 - DURATION_WIDTH) * 35 // 100)
             widths = (max(5, w - 11 - DURATION_WIDTH - artist_width), artist_width, DURATION_WIDTH)
             playing = queue[pos] if active else None
+            if told != (None if paused else playing):
+                told = None if paused else playing
+                tell(told)
             status = ''
             if playing:
                 again = f', intento {tries}' if tries > 1 else ''
@@ -556,7 +637,7 @@ def test_ui():
     """The real ui with a made-up screen, clock and player: the keys, the queue and what happens when a song ends or fails."""
     from unittest import mock
     songs = parse(''.join(f'id{i}\tTema {i}\tGrupo\t3:00\n' for i in range(6)))
-    now, lines, played, asked, saved, finished = [1000.0], {}, [], [], [], []
+    now, lines, played, asked, saved, told, finished = [1000.0], {}, [], [], [], [], []
 
     class Proc:  # a player or a download: runs until told how it ended
         returncode = None
@@ -609,6 +690,9 @@ def test_ui():
         yield from (curses.KEY_DOWN, curses.KEY_DOWN, '\x01', '\x0e', '\x0e')  # the third one to the queue, and next twice
         yield None
         assert played == ['id0', 'id2', 'id1'], played
+        assert [s and s[0] for s in told] == ['id0', 'id2', 'id1'], told
+        yield from ('\t', '\t', None)
+        assert [s and s[0] for s in told[3:]] == [None, 'id1'], told  # a paused song is taken off Discord
         end()
         yield None
         yield None
@@ -659,9 +743,9 @@ def test_ui():
             (Path(folder) / s[0]).touch()
         # save_own above all: the real one would write over the user's favourites
         with (mock.patch.dict(globals(), LIBRARY=Path(folder), play=player, download=downloader, stop=lambda p: None,
-                              save_own=saved.append, time=mock.Mock(time=lambda: now[0])),
+                              save_own=saved.append, pause=lambda p, paused: None, time=mock.Mock(time=lambda: now[0])),
               mock.patch.multiple(curses, use_default_colors=mock.Mock(), init_pair=mock.Mock(), color_pair=lambda n: 0)):
-            ui(Screen(steps()), songs, [])
+            ui(Screen(steps()), songs, [], tell=told.append)
     assert finished, 'ui() ended before the last step'
 
 
@@ -707,6 +791,21 @@ def selftest():
         else:
             raise AssertionError('a line that is not understood would be lost at the next Ctrl-F')
     test_ui()
+    pong = struct.pack('<II', 3, 2) + b'{}' + struct.pack('<II', 1, 12) + b'{"evt":null}'
+
+    class Pipe:  # gives its bytes one by one, as a pipe may
+        rest, sent = list(pong), []
+
+        def read(self, n):
+            return bytes([self.rest.pop(0)]) if self.rest else b''
+
+        def write(self, data):
+            self.sent.append(data)
+
+    pipe = Pipe()
+    assert discord_send(pipe, 1, {'a': 'ñ'}) == {'evt': None}
+    assert pipe.sent == [struct.pack('<II', 1, 15) + b'{"a": "\\u00f1"}', struct.pack('<II', 4, 2) + b'{}'], pipe.sent
+    assert discord_activity(('id', 'X', 'a' * 200, '')) == {'type': 2, 'details': '«X»', 'state': 'a' * 128} and discord_activity(None) is None
     assert merged(mixed[2:3], mixed[:3]) == [mixed[2], mixed[0], mixed[1]]
     child = spawn(sys.executable, '-c', 'import time; time.sleep(60)')
     pause(child, True)
@@ -726,6 +825,15 @@ if __name__ == '__main__':
         sys.exit(__doc__)
     if '--prueba' in sys.argv:
         selftest()
+        sys.exit()
+    if '--discord' in sys.argv:
+        answer = sys.argv[-1].lower()
+        if answer in ('si', 'sí'):
+            write(DISCORD, 'si\n')
+        elif answer == 'no':
+            DISCORD.unlink(missing_ok=True)
+        print(f'Mostrar en Discord lo que suena: {"encendido" if DISCORD.exists() else "apagado"}.\n'
+              'Para cambiarlo: ytm --discord si, o ytm --discord no. Se aplica al volver a abrir ytm.')
         sys.exit()
     CACHE.parent.mkdir(parents=True, exist_ok=True)
     lock = open(CACHE.parent / 'abierto', 'w')  # held until ytm ends, however it ends
@@ -758,7 +866,10 @@ if __name__ == '__main__':
     watcher = watch_over()  # kept in a variable: dropping it would close the pipe
     for s in (signal.SIGTERM,) if WINDOWS else (signal.SIGHUP, signal.SIGTERM):  # closing the window: leave through ui's cleanup, or the player goes on alone
         signal.signal(s, lambda *_: sys.exit())
+    playing = queues.SimpleQueue()
+    if DISCORD.exists():
+        threading.Thread(target=discord_loop, args=(playing,), daemon=True).start()
     try:
-        curses.wrapper(ui, songs, own, note)
+        curses.wrapper(ui, songs, own, note, playing.put)
     except KeyboardInterrupt:
         pass

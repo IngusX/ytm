@@ -128,6 +128,20 @@ Con **Ctrl-F** guardas la canción marcada en tus favoritas de `ytm`, también d
 
 No necesitan sesión y solo existen en ese equipo: no se añaden a tu cuenta de YouTube Music ni se ven en la app o la web. Se guardan en `.config/ytm/propias.tsv`, dentro de tu carpeta de usuario; copia ese archivo para llevarlas a otro equipo.
 
+## Mostrar en Discord lo que escuchas
+
+Viene **apagado**. Si lo enciendes, tu perfil de Discord muestra el título y el artista de lo que suena, y los ve cualquiera que pueda ver tu actividad.
+
+| | Windows (en PowerShell, dentro de la carpeta de `ytm`) | macOS (en la carpeta de `ytm`) |
+|---|---|---|
+| **Encender** | `.\ytm.cmd --discord si` | `./ytm --discord si` |
+| **Apagar** | `.\ytm.cmd --discord no` | `./ytm --discord no` |
+| **Ver cómo está** | `.\ytm.cmd --discord` | `./ytm --discord` |
+
+Después, cierra `ytm` y vuelve a abrirlo. La elección se conserva al actualizar.
+
+Necesita la aplicación de Discord abierta en el mismo equipo; con Discord en el navegador no funciona. Al pausar o cerrar `ytm`, la canción se quita. Si no aparece, activa en Discord **Ajustes → Privacidad de la actividad → Compartir tu actividad**.
+
 ## Teclas
 
 | Tecla | Qué hace |
