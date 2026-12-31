@@ -19,8 +19,11 @@ Follow the README section for their system (on Windows, `instalar.cmd` installs 
 
 ## Windows status
 
-ytm has been installed on two Windows machines, but nobody has confirmed the points below one by one, and `instalar.cmd` / `instalar.ps1` and the default browser detection (`browsers()`) have NOT been run on Windows yet. Check these first:
+`instalar.cmd` / `instalar.ps1` and `ytm --prueba` have run correctly on Windows 11 (2026-12-31). The default browser detection (`browsers()`) works there too. Still NOT confirmed there; check these first:
 
+- The installer's desktop shortcut.
+- Reading a signed-in Chrome or Edge.
+- `pieces()` / `draw()`: the table must stay aligned with Japanese titles, also while scrolling, searching and changing song.
 - `pause()`: `NtSuspendProcess` / `NtResumeProcess` on ffplay.
 - `stop()`: `taskkill /T`, because `yt-dlp.exe` works in a child process.
 - `watch_over()`: a job object that ends ffplay when ytm dies. Close the window while a song plays; no `ffplay.exe` may remain.

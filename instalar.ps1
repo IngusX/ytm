@@ -57,6 +57,19 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 Write-Host "`nTodo listo. Abre ytm con doble clic en ytm.cmd." -ForegroundColor Green
+
+if ((Read-Host "`n¿Creo un acceso directo a ytm en el escritorio? (S/N)") -match '^\s*[sy]') {
+    try {
+        # asked to Windows: with OneDrive the desktop is not in the user's folder
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'ytm.lnk'))
+        $link.TargetPath = Join-Path $PSScriptRoot 'ytm.cmd'
+        $link.WorkingDirectory = $PSScriptRoot
+        $link.Save()
+        Write-Host 'Acceso directo creado. Si mueves la carpeta de ytm, abre instalar.cmd otra vez para rehacerlo.' -ForegroundColor Green
+    } catch {
+        Write-Host "No se pudo crear el acceso directo: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
 Write-Host @'
 
 Tus «Me gusta» son opcionales: sin ellos, ytm se abre igual y puedes buscar canciones.

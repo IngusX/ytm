@@ -3,7 +3,7 @@
 Tus «Me gusta» de YouTube Music en la terminal: los lista, filtra al escribir y los reproduce sin abrir la app web.
 
 - **macOS:** en uso.
-- **Windows 10/11 (64 bits):** instalado en dos equipos. El instalador (`instalar.cmd`) es nuevo y **todavía no se ha probado en Windows**.
+- **Windows 10/11 (64 bits):** en uso; el instalador (`instalar.cmd`) está probado en Windows 11.
 
 `ytm` no contiene ni pide contraseñas. Lee la sesión de YouTube que ya tengas abierta en tu navegador, así que cada persona ve sus propias favoritas. Sin sesión, o sin ningún «Me gusta», se abre igual y puedes buscar canciones en YouTube. La sesión solo se usa para leer esa lista; las canciones se bajan sin ella.
 
@@ -11,13 +11,13 @@ Tus «Me gusta» de YouTube Music en la terminal: los lista, filtra al escribir 
 
 1. Descarga este proyecto: botón verde **Code → Download ZIP**. Extrae el ZIP en una carpeta, por ejemplo `Documentos\ytm`.
 
-2. Haz doble clic en **`instalar.cmd`**. Muestra qué programas necesita `ytm`, cuáles faltan y, si aceptas, los instala y comprueba que todo funciona. Si Windows muestra un aviso por ser un archivo descargado, elige **Más información → Ejecutar de todas formas**.
+2. Haz doble clic en **`instalar.cmd`**. Muestra qué programas necesita `ytm`, cuáles faltan y, si aceptas, los instala, comprueba que todo funciona y ofrece crear un acceso directo en el escritorio. Si Windows muestra un aviso por ser un archivo descargado, elige **Más información → Ejecutar de todas formas**.
 
-3. Abre `ytm` con doble clic en **`ytm.cmd`**.
+3. Abre `ytm` con el acceso directo o con doble clic en **`ytm.cmd`**.
 
 ### Ver tus «Me gusta» (opcional)
 
-Inicia sesión en <https://music.youtube.com> y pulsa Ctrl-R en `ytm`. Prueba primero tu navegador predeterminado y después Firefox. Chrome y Edge cifran sus cookies y `yt-dlp` normalmente no puede leerlas: en ese caso, inicia sesión en **Firefox**, aunque no sea tu navegador habitual. Para elegir otro, `setx YTM_BROWSER "opera"` y vuelve a abrir la ventana.
+Inicia sesión en <https://music.youtube.com> con tu navegador predeterminado, ciérralo y pulsa Ctrl-R en `ytm`. Si no puede leer la sesión, `ytm` lo dice: Chrome y Edge pueden cifrarla de forma que `yt-dlp` no la lea. En ese caso, inicia sesión en **Firefox**, aunque no sea tu navegador habitual. Para elegir otro, `setx YTM_BROWSER "opera"` y vuelve a abrir la ventana.
 
 ### Instalar a mano
 
@@ -39,7 +39,9 @@ Debe responder `ytm: autocomprobación correcta`.
 
 ### Carpeta de las canciones
 
-Las canciones se guardan en `C:\Users\TU_USUARIO\ytm`. Para usar otra carpeta (la que la contiene debe existir), ejecuta esto y vuelve a abrir la ventana:
+Al reproducir una canción, `ytm` la baja entera y, mientras suena, baja la siguiente de la lista, sea de tus favoritas, de una búsqueda o de la radio. No baja nada más por adelantado. Las canciones se quedan en el disco (unos 3-5 MB cada una) hasta que las borres.
+
+Se guardan en `C:\Users\TU_USUARIO\ytm`, que se crea sola. Para usar otra carpeta (la que la contiene debe existir), ejecuta esto y vuelve a abrir la ventana:
 
 ```powershell
 setx YTM_DIR "D:\Musica\ytm"
@@ -77,7 +79,7 @@ Usa la sesión de Safari; para otro navegador, `YTM_BROWSER=firefox`. La termina
 |---|---|
 | «Falta instalar yt-dlp» o «ffplay» | Windows: abre `instalar.cmd`. macOS: `brew install yt-dlp ffmpeg`. |
 | `No module named '_curses'` | Abre `instalar.cmd`. |
-| «Aviso: sin favoritas en…» | Puedes buscar canciones igualmente. Para ver las tuyas, inicia sesión en music.youtube.com (en Windows, mejor con Firefox), dale «Me gusta» a alguna y pulsa Ctrl-R. |
+| «Para ver tus «Me gusta»…» | Puedes buscar canciones igualmente. Para ver las tuyas, sigue lo que dice el aviso; la cuenta debe tener al menos un «Me gusta». |
 | Dejó de bajar canciones | Windows: `winget upgrade yt-dlp.yt-dlp`. macOS: `brew upgrade yt-dlp`. |
 | Una canción se salta | YouTube ya no la tiene disponible, o pide sesión para esa canción. |
 

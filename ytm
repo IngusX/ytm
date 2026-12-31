@@ -107,6 +107,26 @@ def fit(s, width):
     return ''.join(out)
 
 
+def pieces(s):
+    """s for the curses of Windows, which counts one cell per character although the terminal draws CJK two columns wide.
+
+    A space after each wide character makes up the second cell, and a new piece starts there: drawn at its own position,
+    it covers that space, which the terminal had put one column too far.
+    """
+    out = ['']
+    for c in unicodedata.normalize('NFC', s):
+        width = char_width(c)
+        if c > '\uffff':  # takes two cells there: right for emoji, but a narrow one («𝐀») needs a plain equivalent
+            plain = unicodedata.normalize('NFKC', c)
+            c = c if width == 2 else plain if len(plain) == 1 and plain <= '\uffff' else '?'
+        elif width == 2:
+            out[-1] += c + ' '
+            out.append('')
+            continue
+        out[-1] += c if width else ''
+    return out
+
+
 def cell(s, width, right=False):
     """s cut and padded to exactly `width` columns, so the table's bars line up."""
     s = fit(s, width)
@@ -155,6 +175,21 @@ def with_firefox(prog_id):
     return [name for start, name in known.items() if prog_id.startswith(start)] + ['firefox']
 
 
+def no_session(error):
+    return 'does not exist' in error or 'could not find' in error  # what YouTube answers without a session; no such browser here
+
+
+def advice(browser, error):
+    """What to do when yt-dlp could not list the likes. Only a browser that really refuses to be read sends the user to Firefox."""
+    if 'DPAPI' in error:  # Chrome's app-bound encryption
+        return f'inicia sesión en Firefox y pulsa Ctrl-R: {browser} no deja leer la suya'
+    if 'Could not copy' in error:  # on Windows an open Chrome locks its cookies
+        return f'cierra {browser} del todo y pulsa Ctrl-R'
+    if no_session(error):
+        return f'inicia sesión en YouTube con {browser} y pulsa Ctrl-R'
+    return f'pulsa Ctrl-R para reintentar ({error})'
+
+
 def fetch():
     tried, errors = browsers(), []
     for browser in tried:
@@ -164,8 +199,9 @@ def fetch():
         except RuntimeError as e:
             errors.append(str(e))
     else:
-        hint = '; para verlas, inicia sesión en Firefox y pulsa Ctrl-R' if WINDOWS else ''
-        raise RuntimeError(f'sin favoritas en {" ni ".join(tried)}{hint} ({errors[0]})')
+        # the default browser's problem; but if it can never be read and Firefox failed for another reason, that one
+        last = 'DPAPI' in errors[0] and not no_session(errors[-1])
+        raise RuntimeError('para ver tus «Me gusta», ' + advice(tried[-last].capitalize(), errors[-last]))
     CACHE.parent.mkdir(parents=True, exist_ok=True)
     CACHE.write_text(text, encoding='utf-8')  # only after a good answer: a failed refresh must not empty the list
     return no_shorts(songs)
@@ -251,6 +287,10 @@ def stop(proc):
 
 def ui(stdscr, songs, note=''):
     curses.use_default_colors()
+    drawn = {}  # Windows: what each line shows, and which pair of colours it was drawn with
+    if WINDOWS:
+        for n in range(1, 5):
+            curses.init_pair(n, -1, -1)  # all look the same: curses starts a new piece, or redraws a cell, only when its colour changes
     stdscr.timeout(300)  # wake up a few times a second to notice that a song started or ended
     query, sel, top = '', 0, 0
     found, found_for = None, ''  # the results of a YouTube search or a radio, and their name, shown instead of the favourites until Esc
@@ -267,6 +307,17 @@ def ui(stdscr, songs, note=''):
     folder.mkdir(exist_ok=True)
     if not kept:
         note += ('   ·   ' if note else '') + f'No encuentro {LIBRARY.parent}: las canciones van a una carpeta temporal y se borran al salir'
+
+    def draw(y, text, attr=0):
+        if not WINDOWS:
+            stdscr.addstr(y, 0, text, attr)
+            return
+        old = drawn.get(y, ('', 0, 0))
+        turn = old[2] if old[:2] == (text, attr) else 1 - old[2]  # a line that changes is redrawn whole: in parts, wide characters leave remains
+        drawn[y] = text, attr, turn
+        stdscr.move(y, 0)
+        for i, piece in enumerate(pieces(text)):
+            stdscr.addstr(piece, attr | curses.color_pair(1 + 2 * turn + i % 2))
 
     def start(q, i, keep_note=False):
         nonlocal proc, getting, tries, fails, ahead, queue, pos, paused, note, since
@@ -345,12 +396,12 @@ def ui(stdscr, songs, note=''):
             for y, text, attr in lines:
                 if 0 < y < h:
                     try:
-                        stdscr.addstr(y, 0, fit(text, w - 1), attr)
+                        draw(y, fit(text, w - 1), attr)
                     except curses.error:
                         pass  # a window too small to hold the line
             where = 'favoritas' if found is None else found_for
             prompt = 'Buscar en YouTube (Enter busca, Esc cancela)' if asking else f'Buscar en {where} ({len(shown)}/{len(source)})'
-            stdscr.addstr(0, 0, fit(f'{prompt}: {query}', w - 1))  # last: the cursor rests here
+            draw(0, fit(f'{prompt}: {query}', w - 1))  # last: the cursor rests here
             stdscr.refresh()
 
             try:
@@ -390,7 +441,7 @@ def ui(stdscr, songs, note=''):
                     continue
                 doing = {'\x12': 'Actualizando tus favoritas…', '\x02': f'Buscando «{query}» en YouTube…',
                          '\x14': f'Buscando canciones parecidas a «{shown[sel][1] if shown else ""}»…'}[k]
-                stdscr.addstr(1, 0, fit(doing, w - 1), curses.A_BOLD)
+                draw(1, fit(doing, w - 1), curses.A_BOLD)
                 stdscr.clrtoeol()
                 stdscr.refresh()
                 try:  # the music goes on meanwhile, but the next song waits for this to finish
@@ -442,8 +493,15 @@ def selftest():
     table = [rule('┌', '┬', '┐', widths), row(('日本語のうた', 'Añb', '3:50'), widths), rule('└', '┴', '┘', widths)]
     assert table[1] == '│ 日本語 │ Añb  │  3:50 │', table[1]
     assert len({sum(map(char_width, line)) for line in table}) == 1, 'the bars of the table do not line up'
+    assert pieces('a未熟b') == ['a未 ', '熟 ', 'b'] and pieces('e\u0301𝐀❤\ufe0f🎵') == ['éA❤🎵']
+    for line in table:  # as many cells as columns
+        assert sum(len(p.encode('utf-16-le')) // 2 for p in pieces(line)) == sum(map(char_width, line)), line
     assert with_firefox('ChromeHTML') == ['chrome', 'firefox'] and with_firefox('FirefoxURL-308046B0AF4A39CB') == ['firefox']
     assert browsers()
+    assert 'YouTube con Chrome' in advice('Chrome', 'ERROR: [youtube:tab] LM: YouTube said: The playlist does not exist.')
+    assert 'sesión en Firefox' in advice('Chrome', 'ERROR: Failed to decrypt with DPAPI. See  https://github.com/yt-dlp/yt-dlp/issues/10927')
+    assert 'cierra Chrome' in advice('Chrome', 'ERROR: Could not copy Chrome cookie database. See  https://github.com')
+    assert 'no responde' in advice('Chrome', 'YouTube no responde')
     child = spawn(sys.executable, '-c', 'import time; time.sleep(60)')
     pause(child, True)
     assert child.poll() is None
@@ -476,6 +534,8 @@ if __name__ == '__main__':
         sys.exit(f'Falta instalar {" y ".join(missing)}: ' + ('abre instalar.cmd.' if WINDOWS else 'mira el README.'))
     if not WINDOWS and 'SDL_AUDIO_DEVICE_NAME' not in os.environ and caster_ready():  # ffplay inherits it
         os.environ['SDL_AUDIO_DEVICE_NAME'] = CASTER_INPUT
+    if WINDOWS:  # curses then writes text as a terminal expects, wide characters included; a double click does not set it
+        os.environ.setdefault('WT_SESSION', 'ytm')
     os.environ.setdefault('ESCDELAY', '25')  # otherwise Esc takes a full second
     locale.setlocale(locale.LC_ALL, '')
     songs, note = no_shorts(parse(CACHE.read_text(encoding='utf-8'))) if CACHE.exists() else [], ''
@@ -484,7 +544,7 @@ if __name__ == '__main__':
         try:
             songs = fetch()
         except RuntimeError as e:  # no session or no likes: searching and the radio work without them
-            note = f'Aviso: {e}'
+            note = f'Escribe una canción y pulsa Enter. O, {e}'
     watcher = watch_over()  # kept in a variable: dropping it would close the pipe
     for s in (signal.SIGTERM,) if WINDOWS else (signal.SIGHUP, signal.SIGTERM):  # closing the window: leave through ui's cleanup, or the player goes on alone
         signal.signal(s, lambda *_: sys.exit())
