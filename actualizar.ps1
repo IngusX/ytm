@@ -31,7 +31,7 @@ try {
     $new = Join-Path $temp 'ytm-main'
 
     Write-Host '2. Comprobando que funciona en este equipo...' -ForegroundColor Cyan
-    & py -3.14 (Join-Path $new 'ytm') --prueba | Out-Host  # before replacing anything: a version that fails here must not be installed
+    & py -3.14 (Join-Path $new 'ytm') --prueba  # before replacing anything: a version that fails here must not be installed. Not piped: PowerShell would garble the accents
     if ($LASTEXITCODE -ne 0) { throw 'la versión nueva no pasó la comprobación, así que se conserva la que tenías.' }
     Copy-Item (Join-Path $new '*') $PSScriptRoot -Recurse -Force
     Write-Host '[OK] ytm actualizado' -ForegroundColor Green

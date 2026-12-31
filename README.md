@@ -6,8 +6,12 @@ Tus «Me gusta» de YouTube Music en la terminal: los lista, filtra al escribir 
 
 *Captura de `ytm` funcionando en macOS: ▶ marca la canción que suena y ♥, las que guardas con Ctrl-F.*
 
+![ytm en Windows 11, con los resultados de una búsqueda en YouTube](img/ytm-windows.png)
+
+*Captura de `ytm` funcionando en Windows 11, con una búsqueda en YouTube.*
+
 - **macOS:** en uso.
-- **Windows 10/11 (64 bits):** en uso; el instalador (`instalar.cmd`) está probado en Windows 11.
+- **Windows 10/11 (64 bits):** en uso; el instalador (`instalar.cmd`) y el actualizador (`actualizar.cmd`) están probados en Windows 11.
 
 `ytm` no contiene ni pide contraseñas. Lee la sesión de YouTube que ya tengas abierta en tu navegador, así que cada persona ve sus propias favoritas. Sin sesión, o sin ningún «Me gusta», se abre igual y puedes buscar canciones en YouTube. La sesión solo se usa para leer esa lista; las canciones se bajan sin ella.
 
