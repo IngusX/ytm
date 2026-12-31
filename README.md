@@ -65,6 +65,25 @@ Se guardan en `C:\Users\TU_USUARIO\ytm`, que se crea sola. Para usar otra carpet
 setx YTM_DIR "D:\Musica\ytm"
 ```
 
+## Actualizar en Windows
+
+1. Cierra `ytm` con Ctrl-C.
+2. Abre la carpeta donde lo instalaste y haz doble clic en **`actualizar.cmd`**.
+3. Espera a que diga «Todo listo» y abre `ytm` como siempre.
+
+Descarga la última versión de `ytm`, comprueba que funciona en tu equipo antes de reemplazar la anterior y actualiza también `yt-dlp`, el programa que baja las canciones. Hazlo también si las canciones dejan de bajar: suele ser porque `yt-dlp` se quedó antiguo.
+
+Tus canciones, tus favoritas ♥ y el acceso directo se conservan.
+
+**¿No tienes `actualizar.cmd`?** Tu versión es anterior. Solo por esta vez:
+
+1. Cierra `ytm`.
+2. Descarga el ZIP: botón verde **Code → Download ZIP**.
+3. Extráelo en la misma carpeta de antes y acepta reemplazar los archivos. `ytm.cmd` tiene que quedar donde estaba, no dentro de otra carpeta `ytm-main`.
+4. Haz doble clic en `actualizar.cmd`.
+
+Si lo extraes en otra carpeta, abre `instalar.cmd` desde ella y acepta crear el acceso directo: el anterior seguiría abriendo la versión vieja.
+
 ## Instalar en macOS
 
 ```sh
@@ -75,6 +94,8 @@ YTM_DIR="$HOME/Music/ytm" ./ytm
 ```
 
 Usa la sesión de Safari; para otro navegador, `YTM_BROWSER=firefox`. La terminal puede necesitar «Acceso total al disco» para leer las cookies de Safari. Sin `YTM_DIR`, las canciones van a `/Volumes/App/ytm` o, si ese disco no existe, a una carpeta temporal que se borra al salir.
+
+Para actualizar, en la carpeta de `ytm`: `git pull && brew upgrade yt-dlp`.
 
 ## Favoritas propias
 
@@ -105,7 +126,7 @@ No necesitan sesión y solo existen en ese equipo: no se añaden a tu cuenta de 
 | «Falta instalar yt-dlp» o «ffplay» | Windows: abre `instalar.cmd`. macOS: `brew install yt-dlp ffmpeg`. |
 | `No module named '_curses'` | Abre `instalar.cmd`. |
 | «Para ver tus «Me gusta»…» | Puedes buscar canciones igualmente. Para ver las tuyas, sigue lo que dice el aviso; la cuenta debe tener al menos un «Me gusta». |
-| Dejó de bajar canciones | Windows: `winget upgrade yt-dlp.yt-dlp`. macOS: `brew upgrade yt-dlp`. |
+| Dejó de bajar canciones | Windows: abre `actualizar.cmd`. macOS: `brew upgrade yt-dlp`. |
 | Una canción se salta | YouTube ya no la tiene disponible, o pide sesión para esa canción. |
 
 Una canción nueva tarda unos segundos en empezar, porque se baja entera antes de sonar. La segunda vez suena al momento y sin conexión.

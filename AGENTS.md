@@ -23,6 +23,7 @@ Follow the README section for their system (on Windows, `instalar.cmd` installs 
 `instalar.cmd` / `instalar.ps1` and `ytm --prueba` have run correctly on Windows 11 (2026-12-31). The default browser detection (`browsers()`) works there too. Still NOT confirmed there; check these first:
 
 - The installer's desktop shortcut.
+- `actualizar.cmd` / `actualizar.ps1`: only tested on a Mac, with stand-ins for `py` and `winget`.
 - Reading a signed-in Chrome or Edge.
 - `pieces()` / `draw()`: the table must stay aligned with Japanese titles, also while scrolling, searching and changing song.
 - Ctrl-F: some Windows consoles may keep that key for their own search.
@@ -39,6 +40,7 @@ Once it has been verified, update this section and the status line in the README
 - Keep it one file with no new dependencies. Comments in English, interface text in Spanish.
 - Platform differences go behind `WINDOWS`; macOS behaviour must not change.
 - Downloads run without the user's session on purpose, to avoid putting their account at risk. Do not add cookies to `DOWNLOAD`. For the same reason Ctrl-F keeps a local list and never likes anything on YouTube.
-- `instalar.ps1` must stay UTF-8 with BOM and run on Windows PowerShell 5.1.
+- `instalar.ps1` and `actualizar.ps1` must stay UTF-8 with BOM and run on Windows PowerShell 5.1.
+- `actualizar.cmd` installs whatever is on `main`: everything pushed there reaches the users. It never deletes files that a new version drops.
 - Always pass `encoding='utf-8'` when reading or writing text: Windows defaults to another one.
 - Run `ytm --prueba` after every change. Test playback with fake `ffplay` and `yt-dlp` programs first in `PATH`, so nothing sounds.
