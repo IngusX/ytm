@@ -15,6 +15,7 @@ Follow the README section for their system (on Windows, `instalar.cmd` installs 
 
 - Browser cookies or any `cookies.txt`.
 - `~/.cache/ytm/favoritas.tsv` (the user's likes).
+- `~/.config/ytm/propias.tsv` (the favourites kept with Ctrl-F). It is the only copy: never delete or overwrite it.
 - Downloaded songs (`YTM_DIR`).
 
 ## Windows status
@@ -24,6 +25,7 @@ Follow the README section for their system (on Windows, `instalar.cmd` installs 
 - The installer's desktop shortcut.
 - Reading a signed-in Chrome or Edge.
 - `pieces()` / `draw()`: the table must stay aligned with Japanese titles, also while scrolling, searching and changing song.
+- Ctrl-F: some Windows consoles may keep that key for their own search.
 - `pause()`: `NtSuspendProcess` / `NtResumeProcess` on ffplay.
 - `stop()`: `taskkill /T`, because `yt-dlp.exe` works in a child process.
 - `watch_over()`: a job object that ends ffplay when ytm dies. Close the window while a song plays; no `ffplay.exe` may remain.
@@ -36,7 +38,7 @@ Once it has been verified, update this section and the status line in the README
 
 - Keep it one file with no new dependencies. Comments in English, interface text in Spanish.
 - Platform differences go behind `WINDOWS`; macOS behaviour must not change.
-- Downloads run without the user's session on purpose, to avoid putting their account at risk. Do not add cookies to `DOWNLOAD`.
+- Downloads run without the user's session on purpose, to avoid putting their account at risk. Do not add cookies to `DOWNLOAD`. For the same reason Ctrl-F keeps a local list and never likes anything on YouTube.
 - `instalar.ps1` must stay UTF-8 with BOM and run on Windows PowerShell 5.1.
 - Always pass `encoding='utf-8'` when reading or writing text: Windows defaults to another one.
 - Run `ytm --prueba` after every change. Test playback with fake `ffplay` and `yt-dlp` programs first in `PATH`, so nothing sounds.

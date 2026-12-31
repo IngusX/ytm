@@ -3,6 +3,7 @@
 
   ytm           abre la lista: escribe para buscar, Enter para reproducir
                 Ctrl-A pone una canción a la cola; Ctrl-B busca en YouTube (escribe y Enter)
+                Ctrl-F guarda la canción marcada en tus favoritas de ytm (♥), o la quita; YouTube no se entera
                 Ctrl-T abre la radio de la canción marcada: sugerencias parecidas a ella
   ytm --prueba  autocomprobación (no suena ni toca la red)
 
@@ -35,6 +36,7 @@ else:
     import fcntl
 
 CACHE = Path.home() / '.cache/ytm/favoritas.tsv'
+OWN = Path.home() / '.config/ytm/propias.tsv'  # the favourites kept with Ctrl-F; not in the cache, because they exist nowhere else
 LIKED = 'https://music.youtube.com/playlist?list=LM'
 LIBRARY = Path(os.environ.get('YTM_DIR', Path.home() / 'ytm' if WINDOWS else '/Volumes/App/ytm'))  # downloaded songs stay here, off the main disk
 # Each song is downloaded whole before it plays, and the next one while the current one plays. Playing straight from
@@ -51,9 +53,9 @@ WATCH = 'https://music.youtube.com/watch?v='
 TRIES = 3  # YouTube refuses a download now and then (HTTP 403); asking again usually works
 LIST = ('yt-dlp', '--encoding', 'utf-8', '-q', '--no-warnings', '--force-ipv4', '--socket-timeout', '8', '--flat-playlist', '--print',
         '%(id)s\t%(title)s\t%(uploader,channel)s\t%(duration_string)s')
-HELP = ('Enter reproducir · Ctrl-T radio · Ctrl-A a la cola · Tab pausa · Ctrl-N siguiente · Ctrl-B buscar en YouTube · '
+HELP = ('Enter reproducir · Ctrl-F guardar ♥ · Ctrl-T radio · Ctrl-A a la cola · Tab pausa · Ctrl-N siguiente · Ctrl-B buscar en YouTube · '
         'Ctrl-R actualizar · Esc limpiar/volver · Ctrl-C salir')
-HEADERS = ('  Título', 'Artista', 'Duración')  # indented like the titles, which leave room for the ▶ mark
+HEADERS = ('   Título', 'Artista', 'Duración')  # indented like the titles, which leave room for the ▶ and ♥ marks
 DURATION_WIDTH = 8
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if WINDOWS else 0  # helpers get no console, so Ctrl-C does not reach them either
 
@@ -155,6 +157,23 @@ def listing(*args, limit=90):
     return songs, r.stdout
 
 
+def load_own(path=OWN):
+    return parse(path.read_text(encoding='utf-8-sig')) if path.exists() else []  # -sig: Windows editors may add a mark at the start
+
+
+def save_own(songs, path=OWN):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix('.nuevo')  # written apart and then renamed: a failure halfway must not lose the list
+    new.write_text(''.join('\t'.join((*s[:3], s[3] or 'NA')) + '\n' for s in songs), encoding='utf-8')
+    os.replace(new, path)
+
+
+def merged(own, songs):
+    """The user's own favourites, newest first, and then YouTube's, each song once."""
+    ids = {s[0] for s in own}
+    return own + [s for s in songs if s[0] not in ids]
+
+
 def browsers():
     """The browsers that may hold the YouTube session, in the order to try them."""
     if os.environ.get('YTM_BROWSER'):
@@ -190,6 +209,12 @@ def advice(browser, error):
     return f'pulsa Ctrl-R para reintentar ({error})'
 
 
+def problem(tried, errors):
+    """The default browser's problem; but if it can never be read and Firefox failed for another reason, Firefox's."""
+    i = -1 if 'DPAPI' in errors[0] and not no_session(errors[-1]) else 0
+    return advice(tried[i].capitalize(), errors[i])
+
+
 def fetch():
     tried, errors = browsers(), []
     for browser in tried:
@@ -199,9 +224,7 @@ def fetch():
         except RuntimeError as e:
             errors.append(str(e))
     else:
-        # the default browser's problem; but if it can never be read and Firefox failed for another reason, that one
-        last = 'DPAPI' in errors[0] and not no_session(errors[-1])
-        raise RuntimeError('para ver tus «Me gusta», ' + advice(tried[-last].capitalize(), errors[-last]))
+        raise RuntimeError('para ver tus «Me gusta», ' + problem(tried, errors))
     CACHE.parent.mkdir(parents=True, exist_ok=True)
     CACHE.write_text(text, encoding='utf-8')  # only after a good answer: a failed refresh must not empty the list
     return no_shorts(songs)
@@ -285,7 +308,7 @@ def stop(proc):
         proc.wait()
 
 
-def ui(stdscr, songs, note=''):
+def ui(stdscr, songs, own, note=''):
     curses.use_default_colors()
     drawn = {}  # Windows: what each line shows, and which pair of colours it was drawn with
     if WINDOWS:
@@ -294,7 +317,7 @@ def ui(stdscr, songs, note=''):
     stdscr.timeout(300)  # wake up a few times a second to notice that a song started or ended
     query, sel, top = '', 0, 0
     found, found_for = None, ''  # the results of a YouTube search or a radio, and their name, shown instead of the favourites until Esc
-    asking = not songs  # after Ctrl-B, or with no favourites to show: what is typed is the YouTube search, sent with Enter, and no longer filters the list
+    asking = not songs and not own  # after Ctrl-B, or with no favourites to show: what is typed is the YouTube search, sent with Enter, and no longer filters the list
     since = 0  # when the current song was asked for, to show how long it has been loading
     queue, pos, paused = [], 0, False
     queued = 0  # songs added with Ctrl-A, waiting right after the current one
@@ -367,7 +390,7 @@ def ui(stdscr, songs, note=''):
             if ahead and ahead[1].poll() not in (None, 0) and ahead[2] < TRIES:
                 ahead[1:] = [download(upcoming, folder), ahead[2] + 1]
 
-            source = songs if found is None else found
+            source = merged(own, songs) if found is None else found
             shown = matches('' if asking else query, source)
             sel = max(0, min(sel, len(shown) - 1))
             h, w = stdscr.getmaxyx()
@@ -382,6 +405,7 @@ def ui(stdscr, songs, note=''):
                 state = f'⏳ Cargando ({time.time() - since:.0f} s{again}): ' if getting else '⏸ En pausa: ' if paused else '▶ Suena: '
                 status = state + playing[1] + ' — ' + playing[2] + ('   ·   Después: ' + upcoming[1] if upcoming else '')
             status = note + ('   ·   ' if note and status else '') + status
+            kept_ids = {s[0] for s in own}
             waiting = {s[0] for s in queue[pos + 1:pos + 1 + queued]} if active else set()
 
             lines = [(1, status, curses.A_BOLD), (2, rule('┌', '┬', '┐', widths), 0), (3, row(HEADERS, widths), curses.A_BOLD),
@@ -389,7 +413,7 @@ def ui(stdscr, songs, note=''):
             for y, s in enumerate(shown[top:top + rows]):
                 current = playing and s[0] == playing[0]
                 attr = curses.A_REVERSE if top + y == sel else curses.A_BOLD if current else 0
-                mark = '▶ ' if current else '+ ' if s[0] in waiting else '  '
+                mark = ('▶' if current else '+' if s[0] in waiting else ' ') + ('♥ ' if s[0] in kept_ids else '  ')
                 lines.append((5 + y, row((mark + s[1], s[2], s[3]), widths), attr))
             lines.append((5 + len(shown[top:top + rows]), rule('└', '┴', '┘', widths), 0))
             stdscr.erase()
@@ -425,6 +449,22 @@ def ui(stdscr, songs, note=''):
                 elif shown:
                     queued = 0
                     start([shown[sel]], 0)
+            elif k == '\x06':  # Ctrl-F: keeps the marked song among the user's own favourites, or takes it out
+                if shown:
+                    s = shown[sel]
+                    others = [o for o in own if o[0] != s[0]]
+                    adding = len(others) == len(own)
+                    try:
+                        save_own([s, *own] if adding else others)
+                    except OSError as e:
+                        note = f'No se pudo guardar: {e}'
+                    else:
+                        own = [s, *own] if adding else others
+                        note = ('♥ Guardada: ' if adding else 'Quitada de tus favoritas de ytm: ') + s[1]
+                        asking = asking or (found is None and not own and not songs)
+                        if found is None:  # the song moved in the list: the mark goes with it, or a second Ctrl-F would take out another one
+                            view = matches('' if asking else query, merged(own, songs))
+                            sel = next((i for i, o in enumerate(view) if o[0] == s[0]), sel)
             elif k == '\t':
                 if proc:
                     paused = not paused
@@ -447,7 +487,7 @@ def ui(stdscr, songs, note=''):
                 try:  # the music goes on meanwhile, but the next song waits for this to finish
                     if k == '\x12':
                         songs, note = fetch(), ''
-                        asking = not songs and found is None
+                        asking = not songs and not own and found is None
                     else:  # the name is cut short, to leave room for what is typed after it
                         found, found_for = ((search(query), f'YouTube «{query.strip()}»') if k == '\x02' else
                                             (radio(shown[sel]), f'la radio de «{fit(shown[sel][1], 20).strip()}»'))
@@ -457,7 +497,7 @@ def ui(stdscr, songs, note=''):
             elif k == '\x1b':  # first the text typed, then back from the search results to the favourites
                 if not query and not asking:
                     found = None
-                query, sel, asking = '', 0, not songs and found is None
+                query, sel, asking = '', 0, not songs and not own and found is None
             elif k in ('\x7f', '\b', curses.KEY_BACKSPACE):
                 query, sel = query[:-1], 0
             elif k == curses.KEY_UP:
@@ -502,6 +542,18 @@ def selftest():
     assert 'sesión en Firefox' in advice('Chrome', 'ERROR: Failed to decrypt with DPAPI. See  https://github.com/yt-dlp/yt-dlp/issues/10927')
     assert 'cierra Chrome' in advice('Chrome', 'ERROR: Could not copy Chrome cookie database. See  https://github.com')
     assert 'no responde' in advice('Chrome', 'YouTube no responde')
+    unread, signed_out = 'ERROR: Failed to decrypt with DPAPI', 'ERROR: YouTube said: The playlist does not exist.'
+    assert 'sesión en Firefox' in problem(['chrome', 'firefox'], [unread, signed_out])
+    assert 'no responde' in problem(['chrome', 'firefox'], [unread, 'YouTube no responde'])
+    assert 'YouTube con Chrome' in problem(['chrome', 'firefox'], [signed_out, 'YouTube no responde'])
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'nueva' / 'propias.tsv'
+        assert load_own(path) == []
+        save_own(songs, path)
+        assert load_own(path) == songs, load_own(path)  # accents, and a song with no duration
+        save_own([], path)
+        assert load_own(path) == []
+    assert merged(mixed[2:3], mixed[:3]) == [mixed[2], mixed[0], mixed[1]]
     child = spawn(sys.executable, '-c', 'import time; time.sleep(60)')
     pause(child, True)
     assert child.poll() is None
@@ -538,17 +590,21 @@ if __name__ == '__main__':
         os.environ.setdefault('WT_SESSION', 'ytm')
     os.environ.setdefault('ESCDELAY', '25')  # otherwise Esc takes a full second
     locale.setlocale(locale.LC_ALL, '')
+    try:
+        own = load_own()
+    except (OSError, UnicodeDecodeError) as e:  # going on without them would overwrite the only copy at the next Ctrl-F
+        sys.exit(f'No se pudieron leer tus favoritas propias: {e}\nRevisa este archivo, o muévelo a otra carpeta para empezar de cero: {OWN}')
     songs, note = no_shorts(parse(CACHE.read_text(encoding='utf-8'))) if CACHE.exists() else [], ''
     if not songs:
         print('Cargando tus favoritas de YouTube Music…')
         try:
             songs = fetch()
         except RuntimeError as e:  # no session or no likes: searching and the radio work without them
-            note = f'Escribe una canción y pulsa Enter. O, {e}'
+            note = f'Aviso: {e}' if own else f'Escribe una canción y pulsa Enter. O, {e}'
     watcher = watch_over()  # kept in a variable: dropping it would close the pipe
     for s in (signal.SIGTERM,) if WINDOWS else (signal.SIGHUP, signal.SIGTERM):  # closing the window: leave through ui's cleanup, or the player goes on alone
         signal.signal(s, lambda *_: sys.exit())
     try:
-        curses.wrapper(ui, songs, note)
+        curses.wrapper(ui, songs, own, note)
     except KeyboardInterrupt:
         pass

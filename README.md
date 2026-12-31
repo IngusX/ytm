@@ -15,6 +15,20 @@ Tus «Me gusta» de YouTube Music en la terminal: los lista, filtra al escribir 
 
 3. Abre `ytm` con el acceso directo o con doble clic en **`ytm.cmd`**.
 
+Así se ve el instalador:
+
+1. Comprueba qué falta y pide permiso para instalarlo.
+
+   ![El instalador muestra los programas que faltan y pregunta si los instala](img/instalador-1.png)
+
+2. Descarga e instala cada programa. Puede tardar unos minutos.
+
+   ![Descarga de yt-dlp, Deno y FFmpeg](img/instalador-2.png)
+
+3. Comprueba que `ytm` funciona. Después pregunta si quieres un acceso directo en el escritorio (esa pregunta es nueva y no sale en la captura).
+
+   ![Mensaje «Todo listo» al terminar la instalación](img/instalador-3.png)
+
 ### Ver tus «Me gusta» (opcional)
 
 Inicia sesión en <https://music.youtube.com> con tu navegador predeterminado, ciérralo y pulsa Ctrl-R en `ytm`. Si no puede leer la sesión, `ytm` lo dice: Chrome y Edge pueden cifrarla de forma que `yt-dlp` no la lea. En ese caso, inicia sesión en **Firefox**, aunque no sea tu navegador habitual. Para elegir otro, `setx YTM_BROWSER "opera"` y vuelve a abrir la ventana.
@@ -58,6 +72,12 @@ YTM_DIR="$HOME/Music/ytm" ./ytm
 
 Usa la sesión de Safari; para otro navegador, `YTM_BROWSER=firefox`. La terminal puede necesitar «Acceso total al disco» para leer las cookies de Safari. Sin `YTM_DIR`, las canciones van a `/Volumes/App/ytm` o, si ese disco no existe, a una carpeta temporal que se borra al salir.
 
+## Favoritas propias
+
+Con **Ctrl-F** guardas la canción marcada en tus favoritas de `ytm`, también desde una búsqueda o la radio. Aparecen con ♥ al principio de la lista, antes de tus «Me gusta» de YouTube. Ctrl-F otra vez la quita.
+
+No necesitan sesión y solo existen en ese equipo: no se añaden a tu cuenta de YouTube Music ni se ven en la app o la web. Se guardan en `.config/ytm/propias.tsv`, dentro de tu carpeta de usuario; copia ese archivo para llevarlas a otro equipo.
+
 ## Teclas
 
 | Tecla | Qué hace |
@@ -67,9 +87,10 @@ Usa la sesión de Safari; para otro navegador, `YTM_BROWSER=firefox`. La termina
 | Tab | Pausa y continúa |
 | Ctrl-N | Siguiente |
 | Ctrl-A | Pone la canción a la cola |
+| Ctrl-F | Guarda la canción en tus favoritas de `ytm` (♥) o la quita |
 | Ctrl-B | Busca en YouTube |
 | Ctrl-T | Radio: canciones parecidas a la marcada |
-| Ctrl-R | Actualiza las favoritas |
+| Ctrl-R | Actualiza los «Me gusta» de YouTube |
 | Esc | Limpia la búsqueda o vuelve a las favoritas |
 | Ctrl-C | Sale |
 
