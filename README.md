@@ -2,9 +2,9 @@
 
 Tus «Me gusta» de YouTube Music en la terminal: los lista, filtra al escribir y los reproduce sin abrir la app web.
 
-![ytm en la terminal de macOS, con la lista de favoritas y una canción sonando](img/ytm-mac.png)
+![ytm en la terminal de macOS, con una canción sonando y guardada como favorita](img/ytm-mac.png)
 
-*Captura de `ytm` funcionando en macOS.*
+*Captura de `ytm` funcionando en macOS: ▶ marca la canción que suena y ♥, las que guardas con Ctrl-F.*
 
 - **macOS:** en uso.
 - **Windows 10/11 (64 bits):** en uso; el instalador (`instalar.cmd`) está probado en Windows 11.
