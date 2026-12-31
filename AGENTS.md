@@ -4,11 +4,11 @@
 
 ## Installing it for someone
 
-Follow the README section for their system. Then:
+Follow the README section for their system (on Windows, `instalar.cmd` installs what is missing). Then:
 
 1. Run `ytm --prueba` (Windows: `.\ytm.cmd --prueba`). It makes no sound and uses no network, but does exercise pausing, stopping and process clean-up.
 2. Check that `yt-dlp --version` and `ffplay -version` work in a new terminal.
-3. Ask the user to sign in to music.youtube.com in their own browser. Never ask for their password, and never export their cookies to a file.
+3. Optional, only to see their likes: ask the user to sign in to music.youtube.com in their own browser. Never ask for their password, and never export their cookies to a file.
 4. Ask the user to open `ytm` themselves: it is interactive and plays sound.
 
 ## Private data: never commit, print or upload
@@ -19,13 +19,13 @@ Follow the README section for their system. Then:
 
 ## Windows status
 
-The Windows code was written on a Mac and has NOT been run on Windows yet. Check these first:
+ytm has been installed on two Windows machines, but nobody has confirmed the points below one by one, and `instalar.cmd` / `instalar.ps1` and the default browser detection (`browsers()`) have NOT been run on Windows yet. Check these first:
 
 - `pause()`: `NtSuspendProcess` / `NtResumeProcess` on ffplay.
 - `stop()`: `taskkill /T`, because `yt-dlp.exe` works in a child process.
 - `watch_over()`: a job object that ends ffplay when ytm dies. Close the window while a song plays; no `ffplay.exe` may remain.
 - Resizing the window, Esc, Backspace and Ctrl-C inside `windows-curses`.
-- Python is pinned to 3.14 in `ytm.cmd`: `windows-curses` 2.4.2 has no build for 3.15.
+- Python is pinned to 3.14 in `ytm.cmd` and `instalar.ps1`: `windows-curses` 2.4.2 has no build for 3.15.
 
 Once it has been verified, update this section and the status line in the README.
 
@@ -34,5 +34,6 @@ Once it has been verified, update this section and the status line in the README
 - Keep it one file with no new dependencies. Comments in English, interface text in Spanish.
 - Platform differences go behind `WINDOWS`; macOS behaviour must not change.
 - Downloads run without the user's session on purpose, to avoid putting their account at risk. Do not add cookies to `DOWNLOAD`.
+- `instalar.ps1` must stay UTF-8 with BOM and run on Windows PowerShell 5.1.
 - Always pass `encoding='utf-8'` when reading or writing text: Windows defaults to another one.
 - Run `ytm --prueba` after every change. Test playback with fake `ffplay` and `yt-dlp` programs first in `PATH`, so nothing sounds.
