@@ -55,7 +55,7 @@ LIST = ('yt-dlp', '--encoding', 'utf-8', '-q', '--no-warnings', '--force-ipv4', 
         '%(id)s\t%(title)s\t%(uploader,channel)s\t%(duration_string)s')
 HELP = ('Enter reproducir · Ctrl-F guardar ♥ · Ctrl-T radio · Ctrl-A a la cola · Tab pausa · Ctrl-N siguiente · Ctrl-B buscar en YouTube · '
         'Ctrl-R actualizar · Esc limpiar/volver · Ctrl-C salir')
-HEADERS = ('   Título', 'Artista', 'Duración')  # indented like the titles, which leave room for the ▶ and ♥ marks
+HEADERS = ('    Título', 'Artista', 'Duración')  # indented like the titles, which leave room for the ▶ and ♥ marks
 DURATION_WIDTH = 8
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if WINDOWS else 0  # helpers get no console, so Ctrl-C does not reach them either
 
@@ -413,7 +413,7 @@ def ui(stdscr, songs, own, note=''):
             for y, s in enumerate(shown[top:top + rows]):
                 current = playing and s[0] == playing[0]
                 attr = curses.A_REVERSE if top + y == sel else curses.A_BOLD if current else 0
-                mark = ('▶' if current else '+' if s[0] in waiting else ' ') + ('♥ ' if s[0] in kept_ids else '  ')
+                mark = ('▶' if current else '+' if s[0] in waiting else ' ') + (' ♥ ' if s[0] in kept_ids else '   ')
                 lines.append((5 + y, row((mark + s[1], s[2], s[3]), widths), attr))
             lines.append((5 + len(shown[top:top + rows]), rule('└', '┴', '┘', widths), 0))
             stdscr.erase()
