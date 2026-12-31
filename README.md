@@ -115,10 +115,10 @@ Si lo extraes en otra carpeta, abre `instalar.cmd` desde ella y acepta crear el 
 brew install python yt-dlp ffmpeg
 git clone https://github.com/IngusX/ytm.git
 cd ytm
-YTM_DIR="$HOME/Music/ytm" ./ytm
+./ytm
 ```
 
-Usa la sesión de Safari; para otro navegador, `YTM_BROWSER=firefox`. La terminal puede necesitar «Acceso total al disco» para leer las cookies de Safari. Sin `YTM_DIR`, las canciones van a `/Volumes/App/ytm` o, si ese disco no existe, a una carpeta temporal que se borra al salir.
+Usa la sesión de Safari; para otro navegador, `YTM_BROWSER=firefox`. La terminal puede necesitar «Acceso total al disco» para leer las cookies de Safari. Las canciones se guardan en la carpeta `ytm` de Música. Para usar otra, añade `export YTM_DIR="/ruta/ytm"` a `~/.zshenv`; si está en un disco externo desconectado, van a una carpeta temporal que se borra al salir.
 
 Para actualizar, en la carpeta de `ytm`: `git pull && brew upgrade yt-dlp`.
 
@@ -153,6 +153,7 @@ No necesitan sesión y solo existen en ese equipo: no se añaden a tu cuenta de 
 | `No module named '_curses'` | Abre `instalar.cmd`. |
 | «Para ver tus «Me gusta»…» | Puedes buscar canciones igualmente. Para ver las tuyas, sigue lo que dice el aviso; la cuenta debe tener al menos un «Me gusta». |
 | Dejó de bajar canciones | Windows: abre `actualizar.cmd`. macOS: `brew upgrade yt-dlp`. |
+| «Revisa la salida de audio» | No se pudo reproducir: comprueba que los altavoces o auriculares estén conectados y vuelve a pulsar Enter. Si solo pasa con una canción, su archivo puede estar dañado: bórralo de la carpeta de las canciones y se bajará de nuevo. |
 | Una canción se salta | YouTube ya no la tiene disponible, o pide sesión para esa canción. |
 
 Una canción nueva tarda unos segundos en empezar, porque se baja entera antes de sonar. La segunda vez suena al momento y sin conexión.

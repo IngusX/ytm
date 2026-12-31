@@ -10,8 +10,8 @@
 
 Lee la sesión de YouTube del navegador (Safari; en Windows, el predeterminado y, si no se puede, Firefox; otro con
 YTM_BROWSER). Sin sesión o sin «Me gusta» se abre igual, listo para buscar en YouTube.
-Las canciones bajadas se quedan en /Volumes/App/ytm (en Windows, en la carpeta ytm del usuario;
-otra con YTM_DIR): la segunda vez suenan sin red. Si ese disco no está, van a una carpeta temporal.
+Las canciones bajadas se quedan en Música/ytm (en Windows, en la carpeta ytm del usuario; otra con
+YTM_DIR): la segunda vez suenan sin red. Si está en un disco externo desconectado, van a una carpeta temporal.
 En el Mac, con CASTER abierto suena por «GroundControl C1», para tener su propio canal; si no, por la
 salida del Mac. Otra salida: SDL_AUDIO_DEVICE_NAME="CASTER" ytm
 Necesita yt-dlp y ffplay. Si deja de sonar: brew upgrade yt-dlp (Windows: winget upgrade yt-dlp.yt-dlp)
@@ -40,7 +40,7 @@ else:
 CACHE = Path.home() / '.cache/ytm/favoritas.tsv'
 OWN = Path.home() / '.config/ytm/propias.tsv'  # the favourites kept with Ctrl-F; not in the cache, because they exist nowhere else
 LIKED = 'https://music.youtube.com/playlist?list=LM'
-LIBRARY = Path(os.environ.get('YTM_DIR', Path.home() / 'ytm' if WINDOWS else '/Volumes/App/ytm'))  # downloaded songs stay here, off the main disk
+LIBRARY = Path(os.environ.get('YTM_DIR', Path.home() / ('ytm' if WINDOWS else 'Music/ytm')))  # downloaded songs stay here
 # Each song is downloaded whole before it plays, and the next one while the current one plays. Playing straight from
 # YouTube stalled for a minute or more every time the connection dropped for a few seconds; a file already on disk
 # cannot stall. yt-dlp exits once the file is there, so only ffplay (about 40 MB) stays in memory while a song plays.
@@ -57,6 +57,7 @@ LIST = ('yt-dlp', '--encoding', 'utf-8', '-q', '--no-warnings', '--force-ipv4', 
         '%(id)s\t%(title)s\t%(uploader,channel)s\t%(duration_string)s')
 HELP = ('Enter reproducir · Ctrl-L aleatorio · Ctrl-F guardar ♥ · Ctrl-T radio · Ctrl-A a la cola · Tab pausa · Ctrl-N siguiente · Ctrl-B buscar en YouTube · '
         'Ctrl-R actualizar · Esc limpiar/volver · Ctrl-C salir')
+SHORTEST = 2  # seconds: a player that ends sooner did not play anything. Its exit code does not tell: ffplay gives 0 even with no sound device
 HEADERS = ('    Título', 'Artista', 'Duración')  # indented like the titles, which leave room for the ▶ and ♥ marks
 DURATION_WIDTH = 8
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if WINDOWS else 0  # helpers get no console, so Ctrl-C does not reach them either
@@ -148,26 +149,39 @@ def row(cells, widths):
 
 def listing(*args, limit=90):
     """Songs of a playlist or of a search, as yt-dlp lists them."""
+    # not subprocess.run: on Windows its time limit kills yt-dlp.exe but then waits for the child that does the work
+    proc = subprocess.Popen([*LIST, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8',
+                            errors='replace', start_new_session=not WINDOWS, creationflags=NO_WINDOW)
     try:
-        r = subprocess.run([*LIST, *args], capture_output=True, encoding='utf-8', errors='replace', stdin=subprocess.DEVNULL,
-                           timeout=limit, creationflags=NO_WINDOW)
+        out, err = proc.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
         raise RuntimeError('YouTube no responde') from None
-    songs = parse(r.stdout)
+    finally:
+        stop(proc)
+    songs = parse(out)
     if not songs:
-        raise RuntimeError((r.stderr.strip().splitlines() or ['no llegó ninguna canción'])[-1])
-    return songs, r.stdout
+        raise RuntimeError((err.strip().splitlines() or ['no llegó ninguna canción'])[-1])
+    return songs, out
+
+
+def write(path, text):
+    """Written apart and then renamed: a failure halfway must not lose the list that was there."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix('.nuevo')
+    new.write_text(text, encoding='utf-8')
+    os.replace(new, path)
 
 
 def load_own(path=OWN):
-    return parse(path.read_text(encoding='utf-8-sig')) if path.exists() else []  # -sig: Windows editors may add a mark at the start
+    text = path.read_text(encoding='utf-8-sig') if path.exists() else ''  # -sig: Windows editors may add a mark at the start
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.strip() and not parse(line):  # skipping it would erase it at the next Ctrl-F
+            raise ValueError(f'no se entiende la línea {n}; debe tener id, título, artista y duración separados por tabuladores')
+    return parse(text)
 
 
 def save_own(songs, path=OWN):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    new = path.with_suffix('.nuevo')  # written apart and then renamed: a failure halfway must not lose the list
-    new.write_text(''.join('\t'.join((*s[:3], s[3] or 'NA')) + '\n' for s in songs), encoding='utf-8')
-    os.replace(new, path)
+    write(path, ''.join('\t'.join((*s[:3], s[3] or 'NA')) + '\n' for s in songs))
 
 
 def merged(own, songs):
@@ -227,8 +241,10 @@ def fetch():
             errors.append(str(e))
     else:
         raise RuntimeError('para ver tus «Me gusta», ' + problem(tried, errors))
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    CACHE.write_text(text, encoding='utf-8')  # only after a good answer: a failed refresh must not empty the list
+    try:
+        write(CACHE, text)  # only after a good answer: a failed refresh must not empty the list
+    except OSError:
+        pass  # disk full: the list is shown all the same, and fetched again another day
     return no_shorts(songs)
 
 
@@ -320,12 +336,13 @@ def ui(stdscr, songs, own, note=''):
     query, sel, top = '', 0, 0
     found, found_for = None, ''  # the results of a YouTube search or a radio, and their name, shown instead of the favourites until Esc
     asking = not songs and not own  # after Ctrl-B, or with no favourites to show: what is typed is the YouTube search, sent with Enter, and no longer filters the list
-    since = 0  # when the current song was asked for, to show how long it has been loading
+    since = 0  # when the current song was asked for, to show how long it has been loading; and then when it started to play
     queue, pos, paused = [], 0, False
     queued = 0  # songs added with Ctrl-A, waiting right after the current one
     proc = None  # the player, once the current song is on disk
     getting, tries = None, 0  # the download of the current song, and which attempt it is
-    fails = 0  # songs in a row that could not be downloaded
+    fails = 0  # songs in a row that could not be downloaded or played
+    pressed = 0  # when Ctrl-F was last pressed, if no other key came after it
     ahead = None  # [song id, download, attempt]: the next song, fetched while this one plays
     kept = LIBRARY.parent.is_dir() and os.access(LIBRARY.parent, os.W_OK)  # an external disk: it may be unplugged
     folder = LIBRARY if kept else Path(tempfile.mkdtemp(prefix='ytm-'))
@@ -349,10 +366,10 @@ def ui(stdscr, songs, own, note=''):
         stop(proc)
         stop(getting)
         queue, pos, paused, since, proc = q, i, False, time.time(), None
-        note = note if keep_note else ''
+        note, fails = (note, fails) if keep_note else ('', 0)
         song = q[i]
         if (folder / song[0]).is_file():  # kept from another day, or fetched ahead: it plays with no network at all
-            proc, getting, tries, fails = play(folder / song[0]), None, 1, 0
+            proc, getting, tries = play(folder / song[0]), None, 1
         elif ahead and ahead[0] == song[0] and ahead[1].poll() is None:  # on its way
             getting, tries, ahead = ahead[1], ahead[2], None
         else:
@@ -361,25 +378,32 @@ def ui(stdscr, songs, own, note=''):
             if not f.name.startswith(song[0]) and not (ahead and f.name.startswith(ahead[0])):
                 f.unlink()
 
+    def skip(why=''):
+        """The current song cannot be heard: say so and go on, unless several fail in a row (no connection, or no sound)."""
+        nonlocal fails, queued, note
+        fails, lost = fails + 1, queue[pos][1]
+        if fails < 3 and pos + 1 < len(queue):
+            queued = max(0, queued - 1)
+            start(queue, pos + 1, keep_note=True)
+        note = f'No se pudo reproducir: {lost}{why}'
+
     try:
         while True:
             if proc and proc.poll() is not None:  # the song ended; checked first, so a next song already on disk starts in this same pass
                 proc = None
-                if pos + 1 < len(queue):
+                if time.time() - since < SHORTEST:
+                    skip('. Revisa la salida de audio')
+                elif pos + 1 < len(queue):
                     queued = max(0, queued - 1)
                     start(queue, pos + 1)
             if getting and getting.poll() is not None:  # the download of the current song ended
                 ok, getting = getting.returncode == 0, None
                 if ok:
-                    proc, fails = play(folder / queue[pos][0]), 0
+                    proc, since = play(folder / queue[pos][0]), time.time()
                 elif tries < TRIES:
                     getting, tries = download(queue[pos], folder), tries + 1
-                else:  # a song YouTube no longer has: say so and go on, unless several fail in a row (no connection)
-                    fails, lost = fails + 1, queue[pos][1]
-                    if fails < 3 and pos + 1 < len(queue):
-                        queued = max(0, queued - 1)
-                        start(queue, pos + 1, keep_note=True)
-                    note = 'No se pudo reproducir: ' + lost
+                else:  # a song YouTube no longer has
+                    skip()
 
             active = proc or getting
             upcoming = queue[pos + 1] if active and pos + 1 < len(queue) else None
@@ -434,6 +458,8 @@ def ui(stdscr, songs, own, note=''):
                 k = stdscr.get_wch()
             except curses.error:
                 continue  # nothing typed within the timeout
+            held = k == '\x06' and time.time() - pressed < 1  # Ctrl-F kept down repeats itself, and each time it would take out another song
+            pressed = time.time() if k == '\x06' else 0
             if k == '\x03':  # Ctrl-C, where the console hands it over as a key
                 return
             if k == curses.KEY_RESIZE and WINDOWS:
@@ -457,7 +483,7 @@ def ui(stdscr, songs, own, note=''):
                     queued = 0
                     start([shown[sel]], 0)
             elif k == '\x06':  # Ctrl-F: keeps the marked song among the user's own favourites, or takes it out
-                if shown:
+                if shown and not held:
                     s = shown[sel]
                     others = [o for o in own if o[0] != s[0]]
                     adding = len(others) == len(own)
@@ -526,6 +552,109 @@ def ui(stdscr, songs, own, note=''):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+def test_ui():
+    """The real ui with a made-up screen, clock and player: the keys, the queue and what happens when a song ends or fails."""
+    from unittest import mock
+    songs = parse(''.join(f'id{i}\tTema {i}\tGrupo\t3:00\n' for i in range(6)))
+    now, lines, played, asked, saved = [1000.0], {}, [], [], []
+
+    class Proc:  # a player or a download: runs until told how it ended
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+    class Screen:
+        def __init__(self, steps):
+            self.steps = steps
+
+        def __getattr__(self, name):  # what only matters on a real terminal
+            return lambda *a: None
+
+        def getmaxyx(self):
+            return 20, 100
+
+        def move(self, y, x):  # Windows draws a line in pieces
+            self.y, lines[y] = y, ('', 0)
+
+        def addstr(self, *a):
+            y, text, attr = (a[0], a[2], a[3]) if len(a) == 4 else (self.y, lines[self.y][0] + a[0], a[1])
+            lines[y] = text, attr
+
+        def get_wch(self):
+            now[0] += 0.3
+            k = next(self.steps)
+            if k is None:
+                raise curses.error
+            return k
+
+    def player(path):
+        played.append(path.name)
+        procs.append(Proc())
+        return procs[-1]
+
+    def downloader(song, folder):
+        asked.append(song[0])
+        procs.append(Proc())
+        return procs[-1]
+
+    def end(code=0, after=180):
+        now[0] += after
+        procs[-1].returncode = code
+
+    procs = []
+
+    def steps():
+        yield '\r'
+        yield from (curses.KEY_DOWN, curses.KEY_DOWN, '\x01', '\x0e', '\x0e')  # the third one to the queue, and next twice
+        yield None
+        assert played == ['id0', 'id2', 'id1'], played
+        end()
+        yield None
+        yield None
+        assert played[3:] == ['id2'], played  # a song that ends gives way to the next one
+        played.clear()
+        yield '\x0c'
+        yield None
+        marked = [text for text, attr in lines.values() if attr & curses.A_REVERSE]
+        assert len(marked) == 1 and '▶' in marked[0] and f'Tema {played[0][2:]} ' in marked[0], marked
+        yield from '\x0e' * 8
+        assert sorted(played) == [s[0] for s in songs], played  # shuffled: each one once
+        played.clear()
+        yield from [curses.KEY_UP] * 6 + ['\r']
+        for _ in range(5):  # no sound: it must give up, not run through the whole list
+            end(after=0)
+            yield None
+        assert played == ['id0', 'id1', 'id2'] and 'Revisa la salida de audio' in lines[1][0], (played, lines[1])
+        yield '\x06'
+        assert [s[0] for s in saved[-1]] == ['id0'], saved
+        yield '\x06'
+        assert len(saved) == 1, saved  # kept down: it must not undo itself, nor go on to other songs
+        now[0] += 2
+        yield '\x06'
+        assert saved[1:] == [[]], saved
+        (LIBRARY / 'id0').unlink()
+        played.clear()
+        yield '\r'
+        for _ in range(TRIES):  # YouTube refuses it: tried again, and then the next one
+            end(1)
+            yield None
+        assert asked == ['id0'] * TRIES and played == ['id1'], (asked, played)
+        yield from 'zzz'
+        yield from ('\r', '\x0c', '\x01', '\x06', '\x14')  # nothing on the list: nothing to do
+        assert played == ['id1'] and len(saved) == 2
+        yield '\x03'
+
+    with tempfile.TemporaryDirectory() as folder:
+        for s in songs:
+            (Path(folder) / s[0]).touch()
+        # save_own above all: the real one would write over the user's favourites
+        with (mock.patch.dict(globals(), LIBRARY=Path(folder), play=player, download=downloader, stop=lambda p: None,
+                              save_own=saved.append, time=mock.Mock(time=lambda: now[0])),
+              mock.patch.multiple(curses, use_default_colors=mock.Mock(), init_pair=mock.Mock(), color_pair=lambda n: 0)):
+            ui(Screen(steps()), songs, [])
+
+
 def selftest():
     songs = parse('abc12345678\tCanción Única\tGrupo Ñu - Topic\t3:50\nxyz\tOther\tBand\tNA\n'
                   'gone\tNA\tNA\tNA\nbroken line\n')
@@ -560,6 +689,14 @@ def selftest():
         assert load_own(path) == songs, load_own(path)  # accents, and a song with no duration
         save_own([], path)
         assert load_own(path) == []
+        path.write_text('abc12345678    con espacios    Grupo    3:00\n', encoding='utf-8')
+        try:
+            load_own(path)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('a line that is not understood would be lost at the next Ctrl-F')
+    test_ui()
     assert merged(mixed[2:3], mixed[:3]) == [mixed[2], mixed[0], mixed[1]]
     child = spawn(sys.executable, '-c', 'import time; time.sleep(60)')
     pause(child, True)
@@ -599,9 +736,9 @@ if __name__ == '__main__':
     locale.setlocale(locale.LC_ALL, '')
     try:
         own = load_own()
-    except (OSError, UnicodeDecodeError) as e:  # going on without them would overwrite the only copy at the next Ctrl-F
+    except (OSError, ValueError) as e:  # going on without them would overwrite the only copy at the next Ctrl-F
         sys.exit(f'No se pudieron leer tus favoritas propias: {e}\nRevisa este archivo, o muévelo a otra carpeta para empezar de cero: {OWN}')
-    songs, note = no_shorts(parse(CACHE.read_text(encoding='utf-8'))) if CACHE.exists() else [], ''
+    songs, note = no_shorts(parse(CACHE.read_text(encoding='utf-8', errors='replace'))) if CACHE.exists() else [], ''
     if not songs:
         print('Cargando tus favoritas de YouTube Music…')
         try:

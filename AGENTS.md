@@ -6,7 +6,7 @@
 
 Follow the README section for their system (on Windows, `instalar.cmd` installs what is missing). Then:
 
-1. Run `ytm --prueba` (Windows: `.\ytm.cmd --prueba`). It makes no sound and uses no network, but does exercise pausing, stopping and process clean-up.
+1. Run `ytm --prueba` (Windows: `.\ytm.cmd --prueba`). It makes no sound and uses no network, but does exercise pausing, stopping and process clean-up, and runs the real `ui()` with a made-up screen, clock and player (`test_ui`). The Windows updater relies on it before replacing anything, so a new key needs its case there.
 2. Check that `yt-dlp --version` and `ffplay -version` work in a new terminal.
 3. Optional, only to see their likes: ask the user to sign in to music.youtube.com in their own browser. Never ask for their password, and never export their cookies to a file.
 4. Ask the user to open `ytm` themselves: it is interactive and plays sound.

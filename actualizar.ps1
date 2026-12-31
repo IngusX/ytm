@@ -21,6 +21,7 @@ if (Test-Path $lock) {
     }
 }
 
+$updated = $false
 $temp = Join-Path ([IO.Path]::GetTempPath()) "ytm-$([guid]::NewGuid())"
 try {
     Write-Host '1. Descargando la última versión de ytm...' -ForegroundColor Cyan
@@ -34,11 +35,11 @@ try {
     & py -3.14 (Join-Path $new 'ytm') --prueba  # before replacing anything: a version that fails here must not be installed. Not piped: PowerShell would garble the accents
     if ($LASTEXITCODE -ne 0) { throw 'la versión nueva no pasó la comprobación, así que se conserva la que tenías.' }
     Copy-Item (Join-Path $new '*') $PSScriptRoot -Recurse -Force
+    $updated = $true
     Write-Host '[OK] ytm actualizado' -ForegroundColor Green
 } catch {
     Write-Host "`nNo se pudo actualizar ytm: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host 'Comprueba la conexión y vuelve a abrir actualizar.cmd. Si falta algún programa, abre instalar.cmd.'
-    exit 1
+    Write-Host 'Comprueba la conexión y vuelve a abrir actualizar.cmd. Si falta algún programa, abre instalar.cmd.'  # and on to yt-dlp: it is what usually brings the songs back
 } finally {
     Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -50,8 +51,12 @@ if (Get-Command winget -ErrorAction SilentlyContinue) {
     $code = $LASTEXITCODE
 }
 if ($code -notin 0, -1978335189) {  # the second one: there is nothing newer
-    Write-Host "`nytm quedó actualizado, pero yt-dlp no. Si las canciones no bajan, vuelve a abrir actualizar.cmd." -ForegroundColor Yellow
+    Write-Host "`nyt-dlp no se pudo actualizar. Si las canciones no bajan, vuelve a abrir actualizar.cmd." -ForegroundColor Yellow
     exit 1
 }
 Write-Host '[OK] yt-dlp al día' -ForegroundColor Green
+if (-not $updated) {
+    Write-Host "`nyt-dlp está al día, pero ytm no se actualizó: sigues con la versión que tenías." -ForegroundColor Yellow
+    exit 1
+}
 Write-Host "`nTodo listo. Abre ytm como siempre." -ForegroundColor Green
