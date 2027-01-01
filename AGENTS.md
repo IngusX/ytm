@@ -32,6 +32,7 @@ Follow the README section for their system (on Windows, `instalar.cmd` installs 
 - `watch_over()`: a job object that ends ffplay when ytm dies. Close the window while a song plays; no `ffplay.exe` may remain.
 - Resizing the window, Esc, Backspace and Ctrl-C inside `windows-curses`.
 - The answer to a YouTube block: the retry with `--force-ipv6`, and the `bloqueos.tsv` log.
+- The radio that follows a song picked from a search (Enter or Ctrl-L on a result of Ctrl-B).
 - Python is pinned to 3.14 in `ytm.cmd` and `instalar.ps1`: `windows-curses` 2.4.2 has no build for 3.15.
 
 Once it has been verified, update this section and the status line in the README.

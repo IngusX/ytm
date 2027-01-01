@@ -66,6 +66,7 @@ BLOCKED = 'YouTube bloquea esta conexión por ahora: apaga la VPN si usas una, o
 # is taken for one that answers, and the song fails on its own instead of showing BLOCKED. Then match the new words.
 NO_ANSWER = 'Unable to download'
 BLOCK_WAIT = 600  # shortcut: a guess, YouTube does not say how long a block lasts; meanwhile only songs already on disk follow
+SOON = 10  # seconds to wait for the radio that follows a song picked from a search: the screen does not answer meanwhile
 TRIES = 3  # YouTube refuses a download now and then (HTTP 403); asking again usually works
 LIST = ('yt-dlp', '--encoding', 'utf-8', '-q', '--no-warnings', '--force-ipv4', '--socket-timeout', '8', '--flat-playlist', '--print',
         '%(id)s\t%(title)s\t%(uploader,channel)s\t%(duration_string)s')
@@ -269,9 +270,9 @@ def search(text):
     return listing('ytsearch20:' + text, limit=40)[0]
 
 
-def radio(song):
+def radio(song, limit=40):
     """The mix YouTube Music makes from a song. Without the session, so it follows the song, not the user's history."""
-    return no_shorts(listing('--playlist-end', '50', f'{WATCH}{song[0]}&list=RDAMVM{song[0]}', limit=40)[0])
+    return no_shorts(listing('--playlist-end', '50', f'{WATCH}{song[0]}&list=RDAMVM{song[0]}', limit=limit)[0])
 
 
 def spawn(*command, errors=subprocess.DEVNULL):
@@ -454,6 +455,7 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
     stdscr.timeout(300)  # wake up a few times a second to notice that a song started or ended
     query, sel, top = '', 0, 0
     found, found_for = None, ''  # the results of a YouTube search or a radio, and their name, shown instead of the favourites until Esc
+    searched = False  # whether `found` comes from a search: its results are mostly one song from several channels
     asking = not songs and not own  # after Ctrl-B, or with no favourites to show: what is typed is the YouTube search, sent with Enter, and no longer filters the list
     since = 0  # when the current song was asked for, to show how long it has been loading; and then when it started to play
     queue, pos, paused = [], 0, False
@@ -482,6 +484,11 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
         stdscr.move(y, 0)
         for i, piece in enumerate(pieces(text)):
             stdscr.addstr(piece, attr | curses.color_pair(1 + 2 * turn + i % 2))
+
+    def busy(text):
+        draw(1, fit(text, w - 1), curses.A_BOLD)
+        stdscr.clrtoeol()
+        stdscr.refresh()
 
     def start(q, i, keep_note=False):
         nonlocal proc, getting, tries, fails, ahead, queue, pos, paused, note, since
@@ -613,7 +620,17 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
                 curses.resize_term(0, 0)  # there curses only takes the new window size when asked to
             if asking and k in ('\n', '\r', curses.KEY_ENTER):
                 k = '\x02'  # Enter sends the search
-            if k in ('\n', '\r', curses.KEY_ENTER):
+            if found is not None and searched and shown and k in ('\n', '\r', curses.KEY_ENTER, '\x0c'):
+                # Picked from a search: going on down the results would repeat the same song, so its radio follows instead.
+                queued, song = 0, shown[sel]
+                start([song], 0)  # first: it downloads while the radio is asked for
+                busy(f'Buscando canciones parecidas a «{song[1]}»…')
+                try:
+                    more = [s for s in radio(song, SOON) if s[0] != song[0]]
+                except RuntimeError:  # YouTube makes no radio of it, or not soon enough: the other results are all there is
+                    more = shown[sel + 1:] + shown[:sel]
+                queue.extend(random.sample(more, len(more)) if k == '\x0c' else more)
+            elif k in ('\n', '\r', curses.KEY_ENTER):
                 if shown:
                     queued = 0
                     start(shown, sel)
@@ -660,9 +677,7 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
                     continue
                 doing = {'\x12': 'Actualizando tus favoritas…', '\x02': f'Buscando «{query}» en YouTube…',
                          '\x14': f'Buscando canciones parecidas a «{shown[sel][1] if shown else ""}»…'}[k]
-                draw(1, fit(doing, w - 1), curses.A_BOLD)
-                stdscr.clrtoeol()
-                stdscr.refresh()
+                busy(doing)
                 try:  # the music goes on meanwhile, but the next song waits for this to finish
                     if k == '\x12':
                         songs, note = fetch(), ''
@@ -670,7 +685,7 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
                     else:  # the name is cut short, to leave room for what is typed after it
                         found, found_for = ((search(query), f'YouTube «{query.strip()}»') if k == '\x02' else
                                             (radio(shown[sel]), f'la radio de «{fit(shown[sel][1], 20).strip()}»'))
-                        query, sel, note, asking = '', 0, '', False
+                        query, sel, note, asking, searched = '', 0, '', False, k == '\x02'
                 except RuntimeError as e:
                     note = f'No se pudo {"actualizar" if k == chr(18) else "abrir la radio" if k == chr(20) else "buscar"}: {e}'
             elif k == '\x1b':  # first the text typed, then back from the search results to the favourites
@@ -702,7 +717,7 @@ def test_ui():
     """The real ui with a made-up screen, clock and player: the keys, the queue and what happens when a song ends or fails."""
     from unittest import mock
     songs = parse(''.join(f'id{i}\tTema {i}\tGrupo\t3:00\n' for i in range(6)))
-    now, lines, played, asked, six, saved, told, logged, finished = [1000.0], {}, [], [], [], [], [], [], []
+    now, lines, played, asked, six, saved, told, logged, limits, finished = [1000.0], {}, [], [], [], [], [], [], [], []
 
     class Proc:  # a player or a download: runs until told how it ended
         returncode = None
@@ -746,6 +761,12 @@ def test_ui():
         procs.append(Proc())
         procs[-1].ipv6 = ipv6
         return procs[-1]
+
+    def mix(song, limit=40):
+        limits.append(limit)
+        if song[0] == 'id5':
+            raise RuntimeError('sin radio')
+        return [song, songs[1], songs[3]]
 
     def end(code=0, after=180):
         now[0] += after
@@ -903,6 +924,22 @@ def test_ui():
         yield None
         assert played == ['id0', 'id1'] and 'Revisa la salida de audio' in lines[1][0], (played, lines[1])
         played.clear()
+        yield from ('x', '\x02', '\r')  # a search, and its first result: the radio of that song follows, not the next result
+        end()
+        yield None
+        assert played == ['id4', 'id1'] and limits == [SOON], (played, limits)  # and it is not waited for long
+        yield from (curses.KEY_DOWN, '\r')  # a song YouTube makes no radio of: the other results follow
+        end()
+        yield None
+        assert played[2:] == ['id5', 'id3'], played
+        yield from (curses.KEY_UP, '\x0c')  # shuffled: the marked song, then its radio in any order
+        end()
+        yield None
+        end()
+        yield None
+        assert played[4] == 'id4' and sorted(played[5:]) == ['id1', 'id3'], played
+        yield '\x1b'
+        played.clear()
         yield from 'zzz'
         yield from ('\r', '\x0c', '\x01', '\x06', '\x14')  # nothing on the list: nothing to do
         assert not played and len(saved) == 2
@@ -914,6 +951,7 @@ def test_ui():
             (Path(folder) / s[0]).touch()
         # save_own above all: the real one would write over the user's favourites
         with (mock.patch.dict(globals(), LIBRARY=Path(folder), play=player, download=downloader, failure=lambda p: p.why, stop=lambda p: None, log_block=logged.append,
+                              search=lambda text: [songs[4], songs[5], songs[3]], radio=mix,
                               save_own=saved.append, pause=lambda p, paused: None, time=mock.Mock(time=lambda: now[0])),
               mock.patch.multiple(curses, use_default_colors=mock.Mock(), init_pair=mock.Mock(), color_pair=lambda n: 0)):
             ui(Screen(steps()), songs, [], tell=told.append)

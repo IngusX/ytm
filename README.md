@@ -23,6 +23,7 @@ Siempre baja la última versión. Después, sigue los pasos de [Instalar en Wind
 
 **1 de enero de 2027**
 
+- **Después de una búsqueda suena su radio.** Al reproducir un resultado de Ctrl-B, después suenan canciones parecidas. Antes seguían los demás resultados, que solían ser la misma canción en otros canales. Ctrl-L hace lo mismo, con la radio mezclada.
 - **Si YouTube bloquea la conexión** (aviso «YouTube bloquea esta conexión por ahora»), `ytm` prueba una vez por la otra vía (IPv6, o IPv4 si ya iba por IPv6). Si tampoco puede, durante 10 minutos sigue solo con las canciones ya guardadas, sin insistir, y lo dice en pantalla.
 - **Cada bloqueo queda anotado** con su hora en `~/.cache/ytm/bloqueos.tsv`, junto con cuántas peticiones había hecho `ytm` en la hora anterior, para saber después qué los provoca.
 
@@ -159,12 +160,12 @@ Necesita la aplicación de Discord abierta en el mismo equipo; con Discord en el
 |---|---|
 | Escribir | Filtra la lista |
 | Enter | Reproduce la canción marcada y sigue con la lista |
-| Ctrl-L | Reproduce en orden aleatorio la lista que ves: tus favoritas, lo que hayas filtrado, una búsqueda o la radio. Otra vez Ctrl-L la vuelve a mezclar; Enter vuelve al orden normal |
+| Ctrl-L | Reproduce en orden aleatorio la lista que ves: tus favoritas, lo que hayas filtrado o la radio; en una búsqueda, la canción marcada y luego su radio mezclada. Otra vez Ctrl-L la vuelve a mezclar; Enter vuelve al orden normal |
 | Tab | Pausa y continúa |
 | Ctrl-N | Siguiente |
 | Ctrl-A | Pone la canción a la cola |
 | Ctrl-F | Guarda la canción en tus favoritas de `ytm` (♥) o la quita |
-| Ctrl-B | Busca en YouTube |
+| Ctrl-B | Busca en YouTube. Al reproducir un resultado, después suenan canciones parecidas (su radio), no los demás resultados, que suelen ser la misma canción en otros canales |
 | Ctrl-T | Radio: canciones parecidas a la marcada |
 | Ctrl-R | Actualiza los «Me gusta» de YouTube |
 | Esc | Limpia la búsqueda o vuelve a las favoritas |
