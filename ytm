@@ -59,6 +59,7 @@ DOWNLOAD = ('yt-dlp', '-q', '--no-warnings', '--force-ipv4', '--socket-timeout',
 PLAYER = ('ffplay', '-nodisp', '-autoexit', '-loglevel', 'quiet')
 CASTER_INPUT = 'GroundControl C1'  # virtual device that CASTER reads as an input track: it cannot pick ffplay as an application
 WATCH = 'https://music.youtube.com/watch?v='
+BLOCKED = 'YouTube bloquea esta conexión por ahora: apaga la VPN si usas una, o prueba más tarde'
 TRIES = 3  # YouTube refuses a download now and then (HTTP 403); asking again usually works
 LIST = ('yt-dlp', '--encoding', 'utf-8', '-q', '--no-warnings', '--force-ipv4', '--socket-timeout', '8', '--flat-playlist', '--print',
         '%(id)s\t%(title)s\t%(uploader,channel)s\t%(duration_string)s')
@@ -266,15 +267,27 @@ def radio(song):
     return no_shorts(listing('--playlist-end', '50', f'{WATCH}{song[0]}&list=RDAMVM{song[0]}', limit=40)[0])
 
 
-def spawn(*command):
+def spawn(*command, errors=subprocess.DEVNULL):
     # Own session: Ctrl-C in the terminal must reach ytm only, which then stops its helpers itself.
-    return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors,
                             start_new_session=not WINDOWS, creationflags=NO_WINDOW)
 
 
 def download(song, folder):
     """Fetch a song's audio into folder/<id>; the exit code says whether it is there."""
-    return spawn(*DOWNLOAD, f'{folder}/%(id)s', WATCH + song[0])
+    errors = tempfile.TemporaryFile()  # not a pipe: nobody reads it meanwhile, and a full one would stall yt-dlp
+    proc = spawn(*DOWNLOAD, f'{folder}/%(id)s', WATCH + song[0], errors=errors)
+    proc.errors = errors
+    return proc
+
+
+def failure(proc):
+    """Why a download failed, in a few words."""
+    proc.errors.seek(0)
+    error = (proc.errors.read().decode('utf-8', 'replace').strip().splitlines() or ['yt-dlp no dijo el motivo'])[-1]
+    if 'not a bot' in error:  # it wants a session, but downloads go without one on purpose: see AGENTS.md
+        return BLOCKED
+    return error.removeprefix('ERROR: ').split(': ', 1)[-1] if error.startswith('ERROR: [') else error  # without «[youtube] id: »
 
 
 def caster_ready():
@@ -341,6 +354,7 @@ def discord_pipe():
                 return open(rf'\\.\pipe\discord-ipc-{n}', 'r+b', buffering=0)
             import socket
             s = socket.socket(socket.AF_UNIX)
+            s.settimeout(10)  # shortcut: no limit on Windows, whose pipes have none; if Discord hangs there, the song stops updating
             s.connect(f'{os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()}/discord-ipc-{n}')
             return s.makefile('rwb', buffering=0)
         except OSError:
@@ -369,7 +383,10 @@ def discord_send(pipe, kind, data):
         elif kind == 2:
             raise OSError(body.decode(errors='replace'))
         else:
-            return json.loads(body)
+            answer = json.loads(body)
+            if answer.get('evt') == 'ERROR':
+                raise OSError(f'Discord no lo aceptó: {answer.get("data")}')
+            return answer
 
 
 def discord_activity(song):
@@ -384,23 +401,28 @@ def discord_loop(playing):
     pipe = song = shown = None
     while True:
         try:
-            song = playing.get(timeout=None if song == shown else 15)  # while Discord is closed, try again now and then
+            song = playing.get(timeout=15)
             while True:
                 song = playing.get_nowait()  # only the latest one matters
         except queues.Empty:
             pass
-        if song == shown:
+        if song == shown and not pipe:
             continue
         try:
             if not pipe:
                 pipe = discord_pipe()
                 discord_send(pipe, 0, {'v': 1, 'client_id': DISCORD_APP})
+            if song == shown:
+                discord_send(pipe, 3, {})  # still there? If Discord was opened again, it has to be told once more
+                continue
             discord_send(pipe, 1, {'cmd': 'SET_ACTIVITY', 'nonce': str(time.time()),
                                    'args': {'pid': os.getpid(), 'activity': discord_activity(song)}})
             shown = song
-        except (OSError, ValueError):
+        except (OSError, ValueError):  # closed, or it refused: from the start again at the next turn
+            if pipe:
+                pipe.close()
             pipe = shown = None
-        time.sleep(4)  # Discord takes five changes every 20 seconds
+        time.sleep(10)  # Discord applies two changes every 20 seconds and drops the rest without saying so
 
 
 def ui(stdscr, songs, own, note='', tell=lambda song: None):
@@ -463,7 +485,7 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
         if fails < 3 and pos + 1 < len(queue):
             queued = max(0, queued - 1)
             start(queue, pos + 1, keep_note=True)
-        note = f'No se pudo reproducir: {lost}{why}'
+        note = f'No se pudo reproducir: {fit(lost, 40).strip()}{why}'
 
     try:
         while True:
@@ -475,13 +497,15 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
                     queued = max(0, queued - 1)
                     start(queue, pos + 1)
             if getting and getting.poll() is not None:  # the download of the current song ended
-                ok, getting = getting.returncode == 0, None
-                if ok:
+                why, getting = getting.returncode and failure(getting), None
+                if not why:
                     proc, since = play(folder / queue[pos][0]), time.time()
+                elif why == BLOCKED:  # asking again, or for another song, only makes it last longer
+                    note = why
                 elif tries < TRIES:
                     getting, tries = download(queue[pos], folder), tries + 1
                 else:  # a song YouTube no longer has
-                    skip()
+                    skip(f' ({why})')
 
             active = proc or getting
             upcoming = queue[pos + 1] if active and pos + 1 < len(queue) else None
@@ -491,7 +515,7 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
             # only once this one plays (the song being waited for goes first), and only if it is not on disk already
             if upcoming and not ahead and proc and not (folder / upcoming[0]).is_file():
                 ahead = [upcoming[0], download(upcoming, folder), 1]
-            if ahead and ahead[1].poll() not in (None, 0) and ahead[2] < TRIES:
+            if ahead and ahead[1].poll() not in (None, 0) and ahead[2] < TRIES and failure(ahead[1]) != BLOCKED:
                 ahead[1:] = [download(upcoming, folder), ahead[2] + 1]
 
             source = merged(own, songs) if found is None else found
@@ -641,6 +665,7 @@ def test_ui():
 
     class Proc:  # a player or a download: runs until told how it ended
         returncode = None
+        why = 'motivo'
 
         def poll(self):
             return self.returncode
@@ -724,6 +749,15 @@ def test_ui():
             end(1)
             yield None
         assert asked == ['id0'] * TRIES and played == ['id1'], (asked, played)
+        assert '(motivo)' in lines[1][0], lines[1]
+        asked.clear()
+        played.clear()
+        yield '\r'
+        procs[-1].why = BLOCKED
+        end(1)
+        yield None
+        yield None
+        assert asked == ['id0'] and not played and BLOCKED[:40] in lines[1][0], (asked, played, lines[1])  # it must not insist
         played.clear()
         yield '\r'
         end(after=30)  # this time it arrives, slowly
@@ -742,11 +776,54 @@ def test_ui():
         for s in songs:
             (Path(folder) / s[0]).touch()
         # save_own above all: the real one would write over the user's favourites
-        with (mock.patch.dict(globals(), LIBRARY=Path(folder), play=player, download=downloader, stop=lambda p: None,
+        with (mock.patch.dict(globals(), LIBRARY=Path(folder), play=player, download=downloader, failure=lambda p: p.why, stop=lambda p: None,
                               save_own=saved.append, pause=lambda p, paused: None, time=mock.Mock(time=lambda: now[0])),
               mock.patch.multiple(curses, use_default_colors=mock.Mock(), init_pair=mock.Mock(), color_pair=lambda n: 0)):
             ui(Screen(steps()), songs, [], tell=told.append)
     assert finished, 'ui() ended before the last step'
+
+
+def test_discord():
+    """The real discord_loop with a made-up Discord: closed at first, and opened again halfway."""
+    from unittest import mock
+    one, two = parse('id1\tUno\tGrupo\t3:00\nid2\tDos\tGrupo\t3:00\n')
+    sent, down = [], [True]
+    turns = [(False, [one]), (True, []), (True, [one, two]), (True, []),  # closed; it opens; only the latest of two; a ping
+             (False, []), (True, []), (True, [None]), (True, [])]  # it closes; opens again; paused; a ping
+
+    class Done(Exception):
+        pass
+
+    class Songs:  # each turn gives the songs that arrived since the last one
+        def get(self, timeout):
+            if not turns:
+                raise Done
+            up, self.arrived = turns.pop(0)
+            down[0] = not up
+            return self.get_nowait()
+
+        def get_nowait(self):
+            if not self.arrived:
+                raise queues.Empty
+            return self.arrived.pop(0)
+
+    def pipe():
+        if down[0]:
+            raise OSError
+        return mock.Mock()
+
+    def send(pipe, kind, data):
+        if down[0]:
+            raise OSError
+        activity = data['args']['activity'] if kind == 1 else None
+        sent.append(activity['details'] if activity else kind)
+
+    with mock.patch.dict(globals(), discord_pipe=pipe, discord_send=send, time=mock.Mock()):
+        try:
+            discord_loop(Songs())
+        except Done:
+            pass
+    assert sent == [0, 'Uno', 'Dos', 3, 0, 'Dos', 1, 3], sent
 
 
 def selftest():
@@ -802,6 +879,21 @@ def selftest():
         def write(self, data):
             self.sent.append(data)
 
+    refused = Pipe()
+    refused.sent, refused.rest = [], list(struct.pack('<II', 1, 15) + b'{"evt":"ERROR"}')
+    try:
+        discord_send(refused, 1, {})
+    except OSError:
+        pass
+    else:
+        raise AssertionError('a song Discord refuses would be taken as shown')
+    test_discord()
+    proc = subprocess.CompletedProcess([], 1)
+    for error, reason in ((b"ERROR: [youtube] x: Sign in to confirm you\xe2\x80\x99re not a bot. Use --cookies\n", BLOCKED),
+                          (b'ERROR: [youtube] x: Video unavailable\n', 'Video unavailable'), (b'', 'yt-dlp no dijo el motivo')):
+        with tempfile.TemporaryFile() as proc.errors:
+            proc.errors.write(error)
+            assert failure(proc) == reason, failure(proc)
     pipe = Pipe()
     assert discord_send(pipe, 1, {'a': 'ñ'}) == {'evt': None}
     assert pipe.sent == [struct.pack('<II', 1, 15) + b'{"a": "\\u00f1"}', struct.pack('<II', 4, 2) + b'{}'], pipe.sent
@@ -827,11 +919,13 @@ if __name__ == '__main__':
         selftest()
         sys.exit()
     if '--discord' in sys.argv:
-        answer = sys.argv[-1].lower()
+        answer = ' '.join(sys.argv[sys.argv.index('--discord') + 1:]).lower()
         if answer in ('si', 'sí'):
             write(DISCORD, 'si\n')
         elif answer == 'no':
             DISCORD.unlink(missing_ok=True)
+        elif answer:
+            sys.exit(f'No entiendo «{answer}», así que no cambié nada. Usa: ytm --discord si, o ytm --discord no.')
         print(f'Mostrar en Discord lo que suena: {"encendido" if DISCORD.exists() else "apagado"}.\n'
               'Para cambiarlo: ytm --discord si, o ytm --discord no. Se aplica al volver a abrir ytm.')
         sys.exit()
@@ -866,10 +960,12 @@ if __name__ == '__main__':
     watcher = watch_over()  # kept in a variable: dropping it would close the pipe
     for s in (signal.SIGTERM,) if WINDOWS else (signal.SIGHUP, signal.SIGTERM):  # closing the window: leave through ui's cleanup, or the player goes on alone
         signal.signal(s, lambda *_: sys.exit())
-    playing = queues.SimpleQueue()
+    tell = []
     if DISCORD.exists():
+        playing = queues.SimpleQueue()
         threading.Thread(target=discord_loop, args=(playing,), daemon=True).start()
+        tell = [playing.put]
     try:
-        curses.wrapper(ui, songs, own, note, playing.put)
+        curses.wrapper(ui, songs, own, note, *tell)
     except KeyboardInterrupt:
         pass

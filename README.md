@@ -168,6 +168,7 @@ Necesita la aplicación de Discord abierta en el mismo equipo; con Discord en el
 | «Para ver tus «Me gusta»…» | Puedes buscar canciones igualmente. Para ver las tuyas, sigue lo que dice el aviso; la cuenta debe tener al menos un «Me gusta». |
 | Dejó de bajar canciones | Windows: abre `actualizar.cmd`. macOS: `brew upgrade yt-dlp`. |
 | «Revisa la salida de audio» | No se pudo reproducir: comprueba que los altavoces o auriculares estén conectados y vuelve a pulsar Enter. Si solo pasa con una canción, su archivo puede estar dañado: bórralo de la carpeta de las canciones y se bajará de nuevo. |
+| «YouTube bloquea esta conexión por ahora» | YouTube desconfía de tu dirección de internet; no es un fallo de `ytm`. Apaga la VPN, reinicia el router o espera unas horas. Las canciones ya guardadas siguen sonando. |
 | Una canción se salta | YouTube ya no la tiene disponible, o pide sesión para esa canción. |
 
 Una canción nueva tarda unos segundos en empezar, porque se baja entera antes de sonar. La segunda vez suena al momento y sin conexión.

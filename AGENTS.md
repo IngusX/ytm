@@ -20,11 +20,10 @@ Follow the README section for their system (on Windows, `instalar.cmd` installs 
 
 ## Windows status
 
-`instalar.cmd`, `actualizar.cmd` and `ytm --prueba` have run correctly on Windows 11 (2026-12-31), and the table is aligned with Latin titles. The default browser detection (`browsers()`) works there too. Still NOT confirmed there; check these first:
+`instalar.cmd`, `actualizar.cmd` and `ytm --prueba` have run correctly on Windows 11 (2026-12-31), and the table is aligned, also with Japanese titles. The default browser detection (`browsers()`) works there too. Still NOT confirmed there; check these first:
 
 - The installer's desktop shortcut.
 - Reading a signed-in Chrome or Edge.
-- `pieces()` / `draw()`: the table must stay aligned with Japanese titles, also while scrolling, searching and changing song.
 - `discord_pipe()`: the named pipe of Discord (tested on macOS only).
 - Ctrl-F: some Windows consoles may keep that key for their own search.
 - `pause()`: `NtSuspendProcess` / `NtResumeProcess` on ffplay.
