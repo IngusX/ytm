@@ -19,6 +19,15 @@ Siempre baja la última versión. Después, sigue los pasos de [Instalar en Wind
 
 `ytm` no contiene ni pide contraseñas. Lee la sesión de YouTube que ya tengas abierta en tu navegador, así que cada persona ve sus propias favoritas. Sin sesión, o sin ningún «Me gusta», se abre igual y puedes buscar canciones en YouTube. La sesión solo se usa para leer esa lista; las canciones se bajan sin ella.
 
+## Novedades
+
+**1 de enero de 2027**
+
+- **Si YouTube bloquea la conexión** (aviso «YouTube bloquea esta conexión por ahora»), `ytm` prueba una vez por la otra vía (IPv6, o IPv4 si ya iba por IPv6). Si tampoco puede, durante 10 minutos sigue solo con las canciones ya guardadas, sin insistir, y lo dice en pantalla.
+- **Cada bloqueo queda anotado** con su hora en `~/.cache/ytm/bloqueos.tsv`, junto con cuántas peticiones había hecho `ytm` en la hora anterior, para saber después qué los provoca.
+
+La respuesta al bloqueo todavía no se ha visto frente a un bloqueo real, y estas novedades aún no están comprobadas en Windows. Para tenerlas en Windows, abre `actualizar.cmd`; en macOS, `git pull`.
+
 ## Por qué existe
 
 `ytm` nació de una necesidad concreta: escuchar música gastando muy poca memoria RAM. En un equipo de 8 GB, tener un navegador abierto solo para la música se nota.
@@ -170,7 +179,7 @@ Necesita la aplicación de Discord abierta en el mismo equipo; con Discord en el
 | «Para ver tus «Me gusta»…» | Puedes buscar canciones igualmente. Para ver las tuyas, sigue lo que dice el aviso; la cuenta debe tener al menos un «Me gusta». |
 | Dejó de bajar canciones | Windows: abre `actualizar.cmd`. macOS: `brew upgrade yt-dlp`. |
 | «Revisa la salida de audio» | No se pudo reproducir: comprueba que los altavoces o auriculares estén conectados y vuelve a pulsar Enter. Si solo pasa con una canción, su archivo puede estar dañado: bórralo de la carpeta de las canciones y se bajará de nuevo. |
-| «YouTube bloquea esta conexión por ahora» | YouTube desconfía de tu dirección de internet; no es un fallo de `ytm`. Apaga la VPN, reinicia el router o espera unas horas. Las canciones ya guardadas siguen sonando. |
+| «YouTube bloquea esta conexión por ahora» | YouTube desconfía de tu dirección de internet; no es un fallo de `ytm`. Apaga la VPN, reinicia el router o espera unas horas. Antes de avisar, `ytm` prueba por IPv6; si tampoco puede, durante 10 minutos, o hasta que una descarga vuelva a funcionar, sigue solo con las canciones ya guardadas (si no queda ninguna en la cola, se detiene). Cada bloqueo queda anotado con su hora en `~/.cache/ytm/bloqueos.tsv`. |
 | Una canción se salta | YouTube ya no la tiene disponible, o pide sesión para esa canción. |
 
 Una canción nueva tarda unos segundos en empezar, porque se baja entera antes de sonar. La segunda vez suena al momento y sin conexión.

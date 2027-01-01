@@ -43,6 +43,8 @@ else:
     import fcntl
 
 CACHE = Path.home() / '.cache/ytm/favoritas.tsv'
+BLOCKS = CACHE.parent / 'bloqueos.tsv'  # one line each time YouTube blocks the connection, to tell later what brings the blocks on
+ASKED = []  # when this ytm asked YouTube for a list or a song: its own share of what may lead to a block
 OWN = Path.home() / '.config/ytm/propias.tsv'  # the favourites kept with Ctrl-F; not in the cache, because they exist nowhere else
 DISCORD = Path.home() / '.config/ytm/discord'  # there only while the user wants Discord to show what plays
 DISCORD_APP = '1588333009864499222'  # public: it only gives the activity its name
@@ -52,14 +54,18 @@ LIBRARY = Path(os.environ.get('YTM_DIR', Path.home() / ('ytm' if WINDOWS else 'M
 # YouTube stalled for a minute or more every time the connection dropped for a few seconds; a file already on disk
 # cannot stall. yt-dlp exits once the file is there, so only ffplay (about 40 MB) stays in memory while a song plays.
 # yt-dlp writes <id>.part and renames it at the end, so a file named just <id> is always a whole song.
-# --force-ipv4: when IPv6 is unreachable, yt-dlp waits out a timeout on every request before it falls back to IPv4.
+# --force-ipv4 (added by download): when IPv6 is unreachable, yt-dlp waits out a timeout on every request before it falls back to IPv4.
 # --socket-timeout: a connection that hangs is dropped after 8 s and retried, instead of sitting through a network cut.
 # shortcut: downloads without the session cookies, so a private upload fails; pass --cookies-from-browser if that matters.
-DOWNLOAD = ('yt-dlp', '-q', '--no-warnings', '--force-ipv4', '--socket-timeout', '8', '--retries', '20', '-f', 'bestaudio', '-o')
+DOWNLOAD = ('yt-dlp', '-q', '--no-warnings', '--socket-timeout', '8', '--retries', '20', '-f', 'bestaudio')
 PLAYER = ('ffplay', '-nodisp', '-autoexit', '-loglevel', 'quiet')
 CASTER_INPUT = 'GroundControl C1'  # virtual device that CASTER reads as an input track: it cannot pick ffplay as an application
 WATCH = 'https://music.youtube.com/watch?v='
 BLOCKED = 'YouTube bloquea esta conexión por ahora: apaga la VPN si usas una, o prueba más tarde'
+# shortcut: yt-dlp's own words when YouTube could not be reached at all; if it rewords them, an IPv6 that is not there
+# is taken for one that answers, and the song fails on its own instead of showing BLOCKED. Then match the new words.
+NO_ANSWER = 'Unable to download'
+BLOCK_WAIT = 600  # shortcut: a guess, YouTube does not say how long a block lasts; meanwhile only songs already on disk follow
 TRIES = 3  # YouTube refuses a download now and then (HTTP 403); asking again usually works
 LIST = ('yt-dlp', '--encoding', 'utf-8', '-q', '--no-warnings', '--force-ipv4', '--socket-timeout', '8', '--flat-playlist', '--print',
         '%(id)s\t%(title)s\t%(uploader,channel)s\t%(duration_string)s')
@@ -157,6 +163,7 @@ def row(cells, widths):
 
 def listing(*args, limit=90):
     """Songs of a playlist or of a search, as yt-dlp lists them."""
+    ASKED.append(time.time())
     # not subprocess.run: on Windows its time limit kills yt-dlp.exe but then waits for the child that does the work
     proc = subprocess.Popen([*LIST, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8',
                             errors='replace', start_new_session=not WINDOWS, creationflags=NO_WINDOW)
@@ -273,11 +280,14 @@ def spawn(*command, errors=subprocess.DEVNULL):
                             start_new_session=not WINDOWS, creationflags=NO_WINDOW)
 
 
-def download(song, folder):
+def download(song, folder, ipv6=False):
     """Fetch a song's audio into folder/<id>; the exit code says whether it is there."""
+    ASKED.append(time.time())
     errors = tempfile.TemporaryFile()  # not a pipe: nobody reads it meanwhile, and a full one would stall yt-dlp
-    proc = spawn(*DOWNLOAD, f'{folder}/%(id)s', WATCH + song[0], errors=errors)
-    proc.errors = errors
+    # --extractor-retries 0: with an IPv6 that gives no answer, yt-dlp took 37 s to give up, and 9 s this way; ytm asks again itself
+    way = ('--force-ipv6', '--extractor-retries', '0') if ipv6 else ('--force-ipv4',)
+    proc = spawn(*DOWNLOAD, *way, '-o', f'{folder}/%(id)s', WATCH + song[0], errors=errors)
+    proc.errors, proc.ipv6 = errors, ipv6
     return proc
 
 
@@ -288,6 +298,16 @@ def failure(proc):
     if 'not a bot' in error:  # it wants a session, but downloads go without one on purpose: see AGENTS.md
         return BLOCKED
     return error.removeprefix('ERROR: ').split(': ', 1)[-1] if error.startswith('ERROR: [') else error  # without «[youtube] id: »
+
+
+def log_block(ipv6, path=BLOCKS):
+    """Write down when YouTube blocked the connection, over which kind of address, and how much this ytm had asked of it."""
+    recent = sum(t > time.time() - 3600 for t in ASKED)
+    try:
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{'IPv6' if ipv6 else 'IPv4'}\t{recent} peticiones en la última hora\n")
+    except OSError:  # a log that cannot be written must not stop the music
+        pass
 
 
 def caster_ready():
@@ -444,6 +464,8 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
     told = None  # the last song given to `tell`, which shows it on Discord
     pressed = 0  # when Ctrl-F was last pressed, if no other key came after it
     ahead = None  # [song id, download, attempt]: the next song, fetched while this one plays
+    ipv6 = False  # YouTube blocked the IPv4 address and let the IPv6 one through: downloads go that way from then on
+    blocked = 0  # when YouTube last blocked every way in
     kept = LIBRARY.parent.is_dir() and os.access(LIBRARY.parent, os.W_OK)  # an external disk: it may be unplugged
     folder = LIBRARY if kept else Path(tempfile.mkdtemp(prefix='ytm-'))
     folder.mkdir(exist_ok=True)
@@ -470,21 +492,35 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
         song = q[i]
         if (folder / song[0]).is_file():  # kept from another day, or fetched ahead: it plays with no network at all
             proc, getting, tries = play(folder / song[0]), None, 1
-        elif ahead and ahead[0] == song[0] and ahead[1].poll() is None:  # on its way
+        # on its way; or it met the block, which is then dealt with as for any song, without asking the same way twice
+        elif ahead and ahead[0] == song[0] and (ahead[1].poll() is None or failure(ahead[1]) == BLOCKED):
             getting, tries, ahead = ahead[1], ahead[2], None
         else:
-            getting, tries = download(song, folder), 1
+            getting, tries = download(song, folder, ipv6), 1
         for f in [] if kept else folder.iterdir():  # in the temporary folder, drop the songs already played
             if not f.name.startswith(song[0]) and not (ahead and f.name.startswith(ahead[0])):
                 f.unlink()
 
+    def after():
+        """Where in the queue the song that follows is; while YouTube blocks, the next one already on disk, which needs no YouTube."""
+        free = time.time() - blocked > BLOCK_WAIT
+        return next((i for i in range(pos + 1, len(queue)) if free or (folder / queue[i][0]).is_file()), None)
+
+    def advance(keep_note=False):
+        nonlocal queued, note
+        i = after()
+        if pos + 1 < len(queue) and i != pos + 1:  # only while YouTube blocks: songs not on disk are passed over, and the screen goes on saying why
+            note, keep_note = BLOCKED, True
+        if i is not None:
+            queued = max(0, queued - (i - pos))
+            start(queue, i, keep_note)
+
     def skip(why=''):
         """The current song cannot be heard: say so and go on, unless several fail in a row (no connection, or no sound)."""
-        nonlocal fails, queued, note
+        nonlocal fails, note
         fails, lost = fails + 1, queue[pos][1]
-        if fails < 3 and pos + 1 < len(queue):
-            queued = max(0, queued - 1)
-            start(queue, pos + 1, keep_note=True)
+        if fails < 3:
+            advance(keep_note=True)
         note = f'No se pudo reproducir: {fit(lost, 40).strip()}{why}'
 
     try:
@@ -493,30 +529,36 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
                 proc = None
                 if time.time() - since < SHORTEST:
                     skip('. Revisa la salida de audio')
-                elif pos + 1 < len(queue):
-                    queued = max(0, queued - 1)
-                    start(queue, pos + 1)
+                else:
+                    advance()
             if getting and getting.poll() is not None:  # the download of the current song ended
-                why, getting = getting.returncode and failure(getting), None
+                why, over6, getting = getting.returncode and failure(getting), getting.ipv6, None
+                if why == BLOCKED:
+                    log_block(over6)
                 if not why:
-                    proc, since = play(folder / queue[pos][0]), time.time()
-                elif why == BLOCKED:  # asking again, or for another song, only makes it last longer
-                    note = why
+                    proc, since, ipv6, blocked = play(folder / queue[pos][0]), time.time(), over6, 0  # it got through: the wait is over
+                elif why == BLOCKED and over6 == ipv6:  # the block is on an address, and the other kind (IPv6, or IPv4 again) may be free of it
+                    getting = download(queue[pos], folder, not ipv6)
+                elif why == BLOCKED or over6 != ipv6 and NO_ANSWER in why:  # blocked both ways, or no other way here: asking again, or for another song, only makes it last longer
+                    ipv6, blocked, note = False, time.time(), BLOCKED
+                    advance(keep_note=True)
                 elif tries < TRIES:
-                    getting, tries = download(queue[pos], folder), tries + 1
-                else:  # a song YouTube no longer has
+                    ipv6 = over6  # YouTube answered that way, if only to refuse this song: no block there
+                    getting, tries = download(queue[pos], folder, ipv6), tries + 1
+                else:  # a song YouTube no longer has; or IPv6 went away, so the next one starts over from IPv4
+                    ipv6 = False
                     skip(f' ({why})')
 
             active = proc or getting
-            upcoming = queue[pos + 1] if active and pos + 1 < len(queue) else None
+            upcoming = queue[nxt] if active and (nxt := after()) is not None else None
             if ahead and (not upcoming or ahead[0] != upcoming[0]):  # the queue changed
                 stop(ahead[1])
                 ahead = None
             # only once this one plays (the song being waited for goes first), and only if it is not on disk already
             if upcoming and not ahead and proc and not (folder / upcoming[0]).is_file():
-                ahead = [upcoming[0], download(upcoming, folder), 1]
+                ahead = [upcoming[0], download(upcoming, folder, ipv6), 1]
             if ahead and ahead[1].poll() not in (None, 0) and ahead[2] < TRIES and failure(ahead[1]) != BLOCKED:
-                ahead[1:] = [download(upcoming, folder), ahead[2] + 1]
+                ahead[1:] = [download(upcoming, folder, ipv6), ahead[2] + 1]
 
             source = merged(own, songs) if found is None else found
             shown = matches('' if asking else query, source)
@@ -608,9 +650,8 @@ def ui(stdscr, songs, own, note='', tell=lambda song: None):
                     paused = not paused
                     pause(proc, paused)
             elif k == '\x0e':  # Ctrl-N
-                if active and pos + 1 < len(queue):
-                    queued = max(0, queued - 1)
-                    start(queue, pos + 1)
+                if active:
+                    advance()
             elif k in ('\x12', '\x02', '\x14'):  # Ctrl-R refreshes the favourites; Ctrl-T opens the radio of the marked song; Ctrl-B searches YouTube, asking what for if nothing is typed
                 if k == '\x02' and not query.strip():
                     asking, query, note = True, '', ''
@@ -661,7 +702,7 @@ def test_ui():
     """The real ui with a made-up screen, clock and player: the keys, the queue and what happens when a song ends or fails."""
     from unittest import mock
     songs = parse(''.join(f'id{i}\tTema {i}\tGrupo\t3:00\n' for i in range(6)))
-    now, lines, played, asked, saved, told, finished = [1000.0], {}, [], [], [], [], []
+    now, lines, played, asked, six, saved, told, logged, finished = [1000.0], {}, [], [], [], [], [], [], []
 
     class Proc:  # a player or a download: runs until told how it ended
         returncode = None
@@ -699,9 +740,11 @@ def test_ui():
         procs.append(Proc())
         return procs[-1]
 
-    def downloader(song, folder):
+    def downloader(song, folder, ipv6=False):
         asked.append(song[0])
+        six.append(ipv6)
         procs.append(Proc())
+        procs[-1].ipv6 = ipv6
         return procs[-1]
 
     def end(code=0, after=180):
@@ -752,12 +795,106 @@ def test_ui():
         assert '(motivo)' in lines[1][0], lines[1]
         asked.clear()
         played.clear()
+        six.clear()
+        (LIBRARY / 'id2').unlink()
         yield '\r'
         procs[-1].why = BLOCKED
         end(1)
         yield None
+        procs[-1].why = NO_ANSWER + ' API page: sin red'  # the other kind of address is of no use here either
+        end(1)
         yield None
-        assert asked == ['id0'] and not played and BLOCKED[:40] in lines[1][0], (asked, played, lines[1])  # it must not insist
+        assert (asked, six, played) == (['id0', 'id0'], [False, True], ['id1']), (asked, six, played)  # on to one already on disk
+        assert BLOCKED[:40] in lines[1][0] and logged == [False], (lines[1], logged)  # written down once: the IPv6 failure was not a block
+        end()
+        yield None
+        assert played == ['id1', 'id3'] and len(asked) == 2, (played, asked)  # meanwhile YouTube is not asked again, not even ahead
+        assert BLOCKED[:40] in lines[1][0], lines[1]  # and the screen goes on saying why a song was passed over
+        (LIBRARY / 'id4').unlink()
+        (LIBRARY / 'id5').unlink()
+        end()
+        yield None
+        assert played == ['id1', 'id3'] and BLOCKED[:40] in lines[1][0], (played, lines[1])  # nothing on disk follows: it stops, and says why
+        (LIBRARY / 'id4').touch()
+        (LIBRARY / 'id5').touch()
+        asked.clear()
+        played.clear()
+        yield '\r'
+        end()  # the user turned the VPN off: this download gets through, and that ends the wait
+        yield None
+        end()
+        yield None
+        assert (asked, played) == (['id0', 'id2'], ['id0', 'id1']), (asked, played)
+        logged.clear()
+        procs[-1].why = BLOCKED  # the song fetched ahead meets the block
+        end(1)
+        yield None
+        procs[-2].returncode = 0  # and then its turn comes: it is not asked for again over IPv4, but over IPv6 at once
+        yield None
+        assert (asked[2:], six[-2:], logged) == (['id2'], [False, True], [False]), (asked, six, logged)
+        procs[-1].why = BLOCKED  # blocked that way too
+        end(1)
+        yield None
+        assert played[-1] == 'id3' and logged == [False, True] and BLOCKED[:40] in lines[1][0], (played, logged, lines[1])
+        (LIBRARY / 'id4').unlink()
+        asked.clear()
+        yield None
+        assert not asked, asked
+        now[0] += BLOCK_WAIT + 1
+        yield None
+        assert asked == ['id4'], asked  # the wait is over: YouTube is asked again
+        (LIBRARY / 'id4').touch()
+        now[0] += BLOCK_WAIT
+        asked.clear()
+        six.clear()
+        played.clear()
+        yield '\r'
+        procs[-1].why = BLOCKED
+        end(1)
+        yield None
+        end()  # this time IPv6 gets through
+        yield None
+        end()
+        yield None
+        assert (asked, six, played) == (['id0', 'id0', 'id2'], [False, True, True], ['id0', 'id1']), (asked, six, played)  # and IPv6 stays
+        asked.clear()
+        six.clear()
+        yield '\r'
+        for _ in range(TRIES):  # IPv6 stops working: the song is given up, and the next one starts over from IPv4
+            end(1)
+            yield None
+        assert (asked, six) == (['id0'] * TRIES + ['id2'], [True] * TRIES + [False]), (asked, six)
+        asked.clear()
+        six.clear()
+        played.clear()
+        logged.clear()
+        yield '\r'
+        procs[-1].why = BLOCKED
+        end(1)
+        yield None
+        for _ in range(TRIES):  # over IPv6 YouTube answers, if only that it no longer has the song: no block that way, so on to the next one
+            end(1)
+            yield None
+        assert (asked, six, played) == (['id0'] * 4 + ['id2'], [False, True, True, True, False], ['id1']), (asked, six, played)
+        assert '(motivo)' in lines[1][0] and logged == [False], (lines[1], logged)
+        asked.clear()
+        six.clear()
+        played.clear()
+        logged.clear()
+        yield '\r'
+        procs[-1].why = BLOCKED
+        end(1)
+        yield None
+        end()  # IPv6 gets through, and stays
+        yield None
+        yield '\r'
+        procs[-1].why = BLOCKED  # later it is IPv6 that gets blocked: IPv4 may be free again by then
+        end(1)
+        yield None
+        assert (asked, six, logged) == (['id0'] * 4, [False, True, True, False], [False, True]), (asked, six, logged)
+        end()
+        yield None
+        assert played == ['id0', 'id0'], played
         played.clear()
         yield '\r'
         end(after=30)  # this time it arrives, slowly
@@ -776,7 +913,7 @@ def test_ui():
         for s in songs:
             (Path(folder) / s[0]).touch()
         # save_own above all: the real one would write over the user's favourites
-        with (mock.patch.dict(globals(), LIBRARY=Path(folder), play=player, download=downloader, failure=lambda p: p.why, stop=lambda p: None,
+        with (mock.patch.dict(globals(), LIBRARY=Path(folder), play=player, download=downloader, failure=lambda p: p.why, stop=lambda p: None, log_block=logged.append,
                               save_own=saved.append, pause=lambda p, paused: None, time=mock.Mock(time=lambda: now[0])),
               mock.patch.multiple(curses, use_default_colors=mock.Mock(), init_pair=mock.Mock(), color_pair=lambda n: 0)):
             ui(Screen(steps()), songs, [], tell=told.append)
@@ -890,10 +1027,25 @@ def selftest():
     test_discord()
     proc = subprocess.CompletedProcess([], 1)
     for error, reason in ((b"ERROR: [youtube] x: Sign in to confirm you\xe2\x80\x99re not a bot. Use --cookies\n", BLOCKED),
-                          (b'ERROR: [youtube] x: Video unavailable\n', 'Video unavailable'), (b'', 'yt-dlp no dijo el motivo')):
+                          (b'ERROR: [youtube] x: Video unavailable\n', 'Video unavailable'), (b'', 'yt-dlp no dijo el motivo'),
+                          (b'ERROR: [youtube] x: Unable to download API page: [Errno 51] Network is unreachable\n',
+                           NO_ANSWER + ' API page: [Errno 51] Network is unreachable')):
         with tempfile.TemporaryFile() as proc.errors:
             proc.errors.write(error)
             assert failure(proc) == reason, failure(proc)
+    from unittest import mock
+    with mock.patch.dict(globals(), spawn=lambda *command, errors: mock.Mock(command=command)):
+        ASKED.clear()
+        assert download(('x',), 'd').command == (*DOWNLOAD, '--force-ipv4', '-o', 'd/%(id)s', WATCH + 'x')
+        assert download(('x',), 'd', ipv6=True).command == (*DOWNLOAD, '--force-ipv6', '--extractor-retries', '0', '-o', 'd/%(id)s', WATCH + 'x')
+    with tempfile.TemporaryDirectory() as folder:
+        ASKED[:] = [time.time() - 7200, *ASKED]  # the two downloads just above, and one too old to count
+        log_block(False, Path(folder) / 'b.tsv')
+        log_block(True, Path(folder) / 'b.tsv')
+        log_block(True, Path(folder))  # a log that cannot be written must not stop the music
+        kept = [line.split('\t')[1:] for line in (Path(folder) / 'b.tsv').read_text(encoding='utf-8').splitlines()]
+        assert kept == [['IPv4', '2 peticiones en la última hora'], ['IPv6', '2 peticiones en la última hora']], kept
+    ASKED.clear()
     pipe = Pipe()
     assert discord_send(pipe, 1, {'a': 'ñ'}) == {'evt': None}
     assert pipe.sent == [struct.pack('<II', 1, 15) + b'{"a": "\\u00f1"}', struct.pack('<II', 4, 2) + b'{}'], pipe.sent

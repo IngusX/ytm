@@ -15,6 +15,7 @@ Follow the README section for their system (on Windows, `instalar.cmd` installs 
 
 - Browser cookies or any `cookies.txt`.
 - `~/.cache/ytm/favoritas.tsv` (the user's likes).
+- `~/.cache/ytm/bloqueos.tsv` (when YouTube blocked the connection, and how many requests `ytm` had made in the hour before).
 - `~/.config/ytm/propias.tsv` (the favourites kept with Ctrl-F). It is the only copy: never delete or overwrite it.
 - Downloaded songs (`YTM_DIR`).
 
@@ -30,6 +31,7 @@ Follow the README section for their system (on Windows, `instalar.cmd` installs 
 - `stop()`: `taskkill /T`, because `yt-dlp.exe` works in a child process.
 - `watch_over()`: a job object that ends ffplay when ytm dies. Close the window while a song plays; no `ffplay.exe` may remain.
 - Resizing the window, Esc, Backspace and Ctrl-C inside `windows-curses`.
+- The answer to a YouTube block: the retry with `--force-ipv6`, and the `bloqueos.tsv` log.
 - Python is pinned to 3.14 in `ytm.cmd` and `instalar.ps1`: `windows-curses` 2.4.2 has no build for 3.15.
 
 Once it has been verified, update this section and the status line in the README.
@@ -40,6 +42,7 @@ Once it has been verified, update this section and the status line in the README
 - Platform differences go behind `WINDOWS`; macOS behaviour must not change.
 - Showing the song on Discord stays off until the user runs `ytm --discord si`: it makes public what they listen to.
 - Downloads run without the user's session on purpose, to avoid putting their account at risk. Do not add cookies to `DOWNLOAD`. For the same reason Ctrl-F keeps a local list and never likes anything on YouTube.
+- When YouTube blocks the connection («not a bot»), `ytm` tries that song once over the other kind of address (IPv6, or IPv4 if it was on IPv6) and otherwise plays only songs already on disk for `BLOCK_WAIT`. Do not add retries there: each request can make the block last longer.
 - `instalar.ps1` and `actualizar.ps1` must stay UTF-8 with BOM and run on Windows PowerShell 5.1.
 - `actualizar.cmd` installs whatever is on `main`: everything pushed there reaches the users. It never deletes files that a new version drops.
 - Always pass `encoding='utf-8'` when reading or writing text: Windows defaults to another one.
