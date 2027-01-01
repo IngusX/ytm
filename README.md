@@ -140,7 +140,9 @@ Viene **apagado**. Si lo enciendes, tu perfil de Discord muestra el título y el
 
 Después, cierra `ytm` y vuelve a abrirlo. La elección se conserva al actualizar.
 
-Necesita la aplicación de Discord abierta en el mismo equipo; con Discord en el navegador no funciona. Al pausar o cerrar `ytm`, la canción se quita. Si no aparece, activa en Discord **Ajustes → Privacidad de la actividad → Compartir tu actividad**.
+**En Discord tiene que estar activada la opción «Compartir mi actividad»**; sin ella, la canción no se ve aunque `ytm` la envíe. Está en **Ajustes → Privacidad de la actividad**, en el apartado **Qué actividad comparto**. Las otras opciones de ese apartado no hacen falta.
+
+Necesita la aplicación de Discord abierta en el mismo equipo; con Discord en el navegador no funciona. Al pausar o cerrar `ytm`, la canción se quita.
 
 ## Teclas
 
